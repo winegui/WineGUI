@@ -1,53 +1,60 @@
-# WineGUI
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="misc/wordmark-dark.svg">
+    <img src="misc/wordmark-light.svg" alt="WineGUI" width="400">
+  </picture>
+</p>
 
-At last, a user-interface friendly [Wine](https://www.winehq.org/) (A compatibility layer capable of running Windows applications under Linux) Manager.
+<p align="center">A user-friendly Wine manager for Linux.</p>
 
-[![Pipeline](https://gitlab.melroy.org/melroy/winegui/badges/main/pipeline.svg)](https://gitlab.melroy.org/melroy/winegui/-/pipelines/latest)
-[![Telegram](https://img.shields.io/badge/chat-on%20telegram-brightgreen)](https://t.me/winegui)
-[![Release](https://img.shields.io/badge/release-latest-orange)](https://gitlab.melroy.org/melroy/winegui/-/releases)
+<p align="center">
+  <a href="https://github.com/winegui/WineGUI/releases"><strong>Download</strong></a> &nbsp;·&nbsp;
+  <a href="#features">Features</a> &nbsp;·&nbsp;
+  <a href="#contributing">Contributing</a> &nbsp;·&nbsp;
+  <a href="https://t.me/winegui">Telegram</a>
+</p>
 
-![WineGUI](misc/winegui_screenshots.gif)
+---
+
+WineGUI helps you install and run Windows applications and games on Linux. Create isolated environments, switch Wine versions and install extra components with a few clicks.
+
+<p align="center">
+  <img src="misc/winegui_screenshots.gif" alt="WineGUI in action">
+</p>
 
 ## Download
 
-Two places where you can find the downloads:
+Download WineGUI from [GitHub](https://github.com/winegui/WineGUI/releases) or [GitLab](https://gitlab.melroy.org/melroy/winegui/-/releases) (Assets → Packages). **All packages require Wine 9 or later on your system.**
 
-1. You can find the latest version on the [Releases page](https://gitlab.melroy.org/melroy/winegui/-/releases) under "Assets" -> "Packages" on my GitLab.
-2. Find the same packages on the [GitHub Release page](https://github.com/winegui/WineGUI/releases).
+- **AppImage** - Run without installation on most Linux distributions.
+- **DEB** - Debian, Ubuntu, Linux Mint and derivatives.
+- **RPM** - Fedora, RHEL and derivatives.
+- **Binary tar.gz** - Manual installation.
 
-On supported 64-bit Debian, Ubuntu, and compatible derivative distributions,
-you can install WineGUI directly through its APT repository:
+<details>
+<summary>Run the AppImage</summary>
 
-```bash
+Run these commands in the directory containing the downloaded AppImage.
+
+```sh
+chmod +x WineGUI-*.AppImage
+./WineGUI-*.AppImage
+```
+
+</details>
+
+<details>
+<summary>Install via APT and receive updates</summary>
+
+On supported 64-bit Debian, Ubuntu and derivative releases, run
+
+```sh
 curl -fsSL https://raw.githubusercontent.com/winegui/WineGUI/main/scripts/install.sh | sudo bash
 ```
 
-This also enables future WineGUI updates through the normal system updates.
+The official DEB also enables the WineGUI repository on supported releases. After installing it, run `sudo apt update`.
 
-Download the WineGUI package you require for your Linux distribution. I provide `.AppImage`, `.deb`, `.rpm` and `.tar.gz` files:
-
-- The **`.AppImage`** is a single, self-contained file that runs on most Linux distributions without installation or root. Download it, make it executable (`chmod +x WineGUI-*.AppImage`) and run it.
-- Use the `.deb` package file for Ubuntu, Debian, Linux Mint, elementary OS, Zorin OS, Pop!_OS, AnduinOS, MX Linux, and compatible derivatives. Official release DEBs install the WineGUI repository key and APT source when the reported upstream Ubuntu or Debian suite is available from WineGUI, so future WineGUI updates are available through APT; run `sudo apt update` after the initial installation.
-- Use the `.rpm` package for Fedora, RHEL, and similar distributions.
-- The Compressed Binary `.tar.gz` file is available for manual installation or standalone usage. This is prebuild.
-- The Source Code Archive (also `tar.gz`) is intented for building WineGUI from source.
-
-Install the package and you are ready to go! WineGUI should be listed in your menu.
-
-> **Note:** The AppImage does not bundle Wine itself. As with every WineGUI package, **Wine v9 or higher must be installed on the host** (see below).
-
-**Run-time requirement:** Wine v9 or higher.
-
-GE-Proton runners use a WineGUI-managed non-Steam runtime for Proton initialization, bundled components, and protonfixes. WineGUI downloads and
-verifies its small launcher component automatically under `~/.local/share/winegui/umu`; users do not install or configure it themselves. Steam is
-not required. WineGUI never falls back to launching GE-Proton's embedded `files/bin/wine` directly when the managed runtime is unavailable.
-
-GE-Proton is available for win64/WoW64 bottles through its complete managed runtime. Proton removes `WINEARCH` during initialization and cannot
-create a true win32 prefix through its supported launch path, so WineGUI does not offer 32-bit Windows versions with GE-Proton. Choose a regular
-Wine runner when a true 32-bit bottle is required.
-
-The managed runtime uses a generic compatibility identity when no game metadata is configured. Advanced users can set `GAMEID` and `STORE` in a
-machine's environment variables to select a matching [compatibility database](https://umu.openwinecomponents.org/) entry and its application-specific protonfixes.
+</details>
 
 ## Features
 
@@ -59,11 +66,16 @@ machine's environment variables to select a matching [compatibility database](ht
 - Configure window **installing additional software** with just a single click (like installing DirectX, DXVK, ..)
 - **One-button click** to run a program, open the `C:` drive, simulate a reboot or kill all processes
 
----
+<details>
+<summary>GE-Proton requirements and compatibility</summary>
 
-The sections below are mainly relevant for software developers, who want to contribute or help the WineGUI project.
+WineGUI manages the GE-Proton runtime automatically. Steam is optional. For the standalone binary `.tar.gz`, install Python 3.10 or later.
 
----
+GE-Proton supports win64 and WoW64 bottles. For a 32-bit bottle, choose a regular Wine runner.
+
+To enable game-specific fixes, set `GAMEID` and `STORE` in the machine’s environment variables to match the [compatibility database](https://umu.openwinecomponents.org/).
+
+</details>
 
 ## Contributing
 
@@ -72,6 +84,8 @@ Thank you for considering contributing!
 Please, read the dedicated [contributing page](CONTRIBUTING.md).
 
 ## Development
+
+[![Pipeline](https://gitlab.melroy.org/melroy/winegui/badges/main/pipeline.svg)](https://gitlab.melroy.org/melroy/winegui/-/pipelines/latest)
 
 More information about Gtkmm4 can be found on the official [GTK documentation site](https://gtkmm.gnome.org/en/documentation.html).
 
@@ -227,23 +241,12 @@ cpack -C Release -G "DEB"
 
 _Hint:_ You can disable the automatic startup version check by setting the `-DCHECK_FOR_UPDATE=OFF` variable. This will write the config init file with `CheckForUpdatesStartup` set to `false` (instead of `true`). Which is used for _rolling release_ Linux distros.
 
-### AppImage
+<details>
+<summary>Build an AppImage</summary>
 
-To build a single-file, distro-agnostic AppImage, run the script:
+Run `./scripts/build-appimage.sh` to download the build tools and create `build_prod/WineGUI-v<version>-x86_64.AppImage`.
 
-```sh
-./scripts/build-appimage.sh
-```
-
-This produces `build_prod/WineGUI-v<version>-x86_64.AppImage`.
-
-The required tools (`linuxdeploy`, `linuxdeploy-plugin-gtk` and `appimagetool`) do **not** need to be installed system-wide: they are downloaded automatically (with pinned checksums) into the build directory when CMake is configured with `-DAPPIMAGE=ON`, which the script does for you. To bump the pinned tool versions, edit `cmake/appimage.cmake`.
-
-The AppImage bundles the GTK stack via `linuxdeploy-plugin-gtk`, GLib's `gio-launch-desktop` helper for cross-distribution desktop integration, and Python for WineGUI's automatically managed GE-Proton support. Note that the GTK plugin is officially GTK+2/3 only; if a produced AppImage fails to run on target systems due to GTK4 bundling issues, consider switching the script to [sharun](https://github.com/VHSgunzo/sharun) / `quick-sharun` as an alternative deployment tool.
-
-The standalone binary `.tar.gz` package requires Python 3.10 or newer when using GE-Proton. WineGUI still downloads and manages the launcher itself;
-the Python interpreter is the only platform prerequisite for that package format. DEB/RPM packages install it as a package dependency and the
-AppImage bundles it.
+</details>
 
 ### Build Doxygen
 

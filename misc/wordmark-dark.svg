@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 426 104" width="426" height="104">
+  <title>WineGUI</title>
+  <defs>
+    <g id="glass">
+      <path stroke="none" fill="#B11226" d="M16 37Q22 31 30 37T46 38C41 65 10 57 16 37Z"/>
+      <path d="M26 16 51 27C50 50 42 65 24 58S10 33 26 16ZM24 58 13 84M3 80 23 88"/>
+    </g>
+  </defs>
+  <g fill="none" stroke="#f4f3fa" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <use href="#glass"/>
+    <use href="#glass" transform="translate(102) scale(-1 1)"/>
+    <path d="M51 13V5M42 16 38 10M60 16 64 10"/>
+  </g>
+  <g fill="#f4f3fa">
+    <path d="M115 24H128L138 67 149 24H161L172 67 182 24H195L179 82H165L155 43 145 82H131Z"/>
+    <circle cx="206" cy="26" r="6.5"/>
+    <path d="M200 38H212V82H200ZM222 38H233V44Q238 37 248 37Q263 37 263 54V82H251V56Q251 47 244 47Q234 47 234 58V82H222Z"/>
+    <path fill-rule="evenodd" d="M313 64H283Q285 79 307 70L311 79Q305 83 293 83Q271 83 271 60Q271 37 293 37Q315 37 313 64ZM283 56H301Q301 46 292 46Q284 46 283 56Z"/>
+  </g>
+  <path fill="none" stroke="#B11226" stroke-width="6" d="M358 30C342 20 322 27 322 53S342 85 359 77V54H344M372 24V62C372 86 405 86 405 62V24"/>
+  <path stroke="#B11226" stroke-width="6" d="M418 24V82"/>
+</svg>
