@@ -56,7 +56,6 @@ public:
 protected:
   // Child widgets
   Gtk::Box configure_box;           /*!< The overall vertical container */
-  Gtk::Label hint_label;            /*!< Extra hint label info for user */
   Gtk::Box sidebar_stack_box;       /*!< Horizontal container holding the sidebar and stack */
   Gtk::StackSidebar sidebar;        /*!< Category sidebar (Graphics, Fonts, ...) */
   Gtk::ScrolledWindow stack_scroll; /*!< Scroll container so the buttons never clip when the window shrinks */

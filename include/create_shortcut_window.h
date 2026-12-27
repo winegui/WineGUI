@@ -20,6 +20,7 @@
  */
 #pragma once
 
+#include "app_list_struct.h"
 #include "busy_dialog.h"
 
 #include <atomic>
@@ -28,17 +29,11 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#include <tuple>
+#include <utility>
 #include <vector>
 
 // Forward declaration
 class BottleItem;
-
-/**
- * \typedef ShortcutAppData
- * \brief One application in the create shortcut list: name, description and command
- */
-using ShortcutAppData = std::tuple<Glib::ustring, Glib::ustring, std::string>;
 
 /**
  * \class CreateShortcutWindow
@@ -52,35 +47,33 @@ public:
 
   void set_active_bottle(BottleItem* bottle);
   void reset_active_bottle();
-  void set_applications(const std::vector<ShortcutAppData>& applications);
+  void set_applications(const std::vector<ApplicationData>& applications);
   void show();
-  bool on_create_clicked(const Glib::ustring& name, const Glib::ustring& description, const std::string& command, bool to_desktop);
+  bool on_create_clicked(const ApplicationData& app, bool to_desktop);
 
 protected:
   // Child widgets
   Gtk::Box vbox;                       /*!< main vertical box */
-  Gtk::Label header_label;             /*!< header label */
   Gtk::Label description_label;        /*!< explanation label */
   Gtk::ScrolledWindow scrolled_window; /*!< scrolled window around the app list */
   Gtk::ListBox app_list_box;           /*!< list of applications */
-  Gtk::Box hbox_buttons;               /*!< box for the bottom buttons */
   Gtk::Button close_button;            /*!< close button */
   BusyDialog preparation_dialog_;      /*!< Progress while private GE-Proton support is prepared */
 
 private:
   BottleItem* active_bottle_;                 /*!< Current active bottle */
-  std::vector<ShortcutAppData> applications_; /*!< Applications to show in the list */
+  std::vector<ApplicationData> applications_; /*!< Applications to show in the list */
   Glib::Dispatcher preparation_finished_;
   std::unique_ptr<std::thread> preparation_thread_;
   std::atomic<bool> preparation_cancelled_{false};
   std::mutex preparation_mutex_;
   std::string preparation_error_;
-  std::tuple<Glib::ustring, Glib::ustring, std::string, bool> pending_shortcut_;
+  std::pair<ApplicationData, bool> pending_shortcut_;
 
   // Signal handlers
   void on_close_button_clicked();
   void show_creation_error(const Glib::ustring& detail);
-  bool create_shortcut(const Glib::ustring& name, const Glib::ustring& description, const std::string& command, bool to_desktop);
+  bool create_shortcut(const ApplicationData& app, bool to_desktop);
   void on_preparation_finished();
 
   // Member functions

@@ -74,6 +74,14 @@ static bool alignment_round_trip(OverflowToolbar& toolbar)
   return right - left == spare && first_x() == right;
 }
 
+static bool correct_tooltip(const Gtk::Button& button)
+{
+  const auto action = button.get_action_name();
+  const auto tooltip = button.get_tooltip_text();
+  return (action == "win.edit_bottle" && tooltip == "Edit description") || (action == "win.run" && tooltip == "Run description") ||
+         (action == "win.reboot_bottle" && tooltip == "Reboot description");
+}
+
 static bool groups_fit(OverflowToolbar& toolbar, bool large)
 {
   int minimum, natural, minimum_baseline, natural_baseline;
@@ -103,11 +111,26 @@ static bool groups_fit(OverflowToolbar& toolbar, bool large)
       {
         if (menu->get_has_frame() != large)
           return false;
+        auto popover = menu->get_popover();
+        if (!popover || !popover->get_child())
+          return false;
+        int hidden = 0;
+        for (auto item = popover->get_child()->get_first_child(); item; item = item->get_next_sibling())
+        {
+          if (!item->get_visible())
+            continue;
+          auto button = dynamic_cast<Gtk::Button*>(item);
+          if (!button || !correct_tooltip(*button))
+            return false;
+          ++hidden;
+        }
+        if (actions + hidden != 3)
+          return false;
         overflow = true;
       }
       else if (auto button = dynamic_cast<Gtk::Button*>(child))
       {
-        if (button->get_has_frame())
+        if (button->get_has_frame() || !correct_tooltip(*button))
           return false;
         ++actions;
         if (button->get_action_name() == "win.run")
@@ -134,7 +157,7 @@ int main()
   // GTK owns the toolbar and disposes it when the parent releases it.
   auto managed = Gtk::make_managed<OverflowToolbar>();
   managed->set_large_buttons(false);
-  managed->add_button("Edit", "document-edit-symbolic", "win.edit_bottle", 3);
+  managed->add_button("Edit", "document-edit-symbolic", "win.edit_bottle", 3, "Edit description");
   parent.append(*managed);
   if (!alignment_round_trip(*managed))
     return 1;
@@ -149,9 +172,9 @@ int main()
   if (toolbar_height(*managed) != compact_height)
     return 1;
   managed->add_separator();
-  managed->add_button("Run", "media-playback-start-symbolic", "win.run", 1);
+  managed->add_button("Run", "media-playback-start-symbolic", "win.run", 1, "Run description");
   managed->add_separator();
-  managed->add_button("Reboot", "system-reboot-symbolic", "win.reboot_bottle", 2);
+  managed->add_button("Reboot", "system-reboot-symbolic", "win.reboot_bottle", 2, "Reboot description");
   if (!groups_fit(*managed, false))
     return 1;
   managed->set_large_buttons(true);
@@ -161,7 +184,7 @@ int main()
 
   // In the opposite order, the C++ destructor starts cleanup.
   OverflowToolbar owned;
-  owned.add_button("Edit", "document-edit-symbolic", "win.edit_bottle", 1);
+  owned.add_button("Edit", "document-edit-symbolic", "win.edit_bottle", 1, "Edit description");
   parent.append(owned);
   if (toolbar_height(owned) != large_height)
     return 1;

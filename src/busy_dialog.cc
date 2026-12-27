@@ -20,6 +20,7 @@
  */
 #include "busy_dialog.h"
 #include "gtkmm/window.h"
+#include "window_keys.h"
 
 /**
  * \brief Constructor
@@ -30,14 +31,22 @@ BusyDialog::BusyDialog(Gtk::Window& parent) : Gtk::Window(), default_parent_(par
   set_title("Applying Changes...");
   set_transient_for(parent);
   set_modal(true);
-  set_resizable(false);
+  WindowKeys::on_escape(*this,
+                        [this]
+                        {
+                          if (cancel_button.get_visible() && cancel_button.get_sensitive())
+                            cancel_requested.emit();
+                        });
   set_deletable(false);
-  set_default_size(400, 140);
+  set_default_size(420, -1);
 
-  heading_label.set_xalign(0.0);
-  message_label.set_xalign(0.0);
-  message_label.set_halign(Gtk::Align::START);
-  message_label.set_hexpand(true);
+  for (auto* label : {&heading_label, &message_label})
+  {
+    label->set_xalign(0);
+    label->set_wrap(true);
+    label->set_wrap_mode(Pango::WrapMode::WORD_CHAR);
+  }
+  loading_bar.set_ellipsize(Pango::EllipsizeMode::MIDDLE);
   loading_bar.set_pulse_step(0.3);
   loading_bar.set_hexpand(true);
 
@@ -46,12 +55,8 @@ BusyDialog::BusyDialog(Gtk::Window& parent) : Gtk::Window(), default_parent_(par
   cancel_button.set_visible(false);
   cancel_button.signal_clicked().connect([this]() { cancel_requested.emit(); });
 
-  Gtk::Box* vbox = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 6);
-  vbox->set_margin_top(10);
-  vbox->set_margin_start(10);
-  vbox->set_margin_bottom(10);
-  vbox->set_margin_end(10);
-
+  auto* vbox = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 12);
+  vbox->set_margin(16);
   vbox->append(heading_label);
   vbox->append(message_label);
   vbox->append(loading_bar);
@@ -83,7 +88,7 @@ BusyDialog::~BusyDialog()
 void BusyDialog::set_message(const Glib::ustring& heading_text, const Glib::ustring& message)
 {
   this->heading_label.set_markup("<big><b>" + Glib::Markup::escape_text(heading_text) + "</b></big>");
-  this->message_label.set_text(message.empty() ? "Please wait..." : message + "\nPlease wait...");
+  this->message_label.set_text(message.empty() ? "Please wait…" : message);
 }
 
 /**

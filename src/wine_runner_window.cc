@@ -19,6 +19,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "wine_runner_window.h"
+#include "window_keys.h"
 
 #include "wine_runner_manager.h"
 
@@ -39,6 +40,7 @@ WineRunnerWindow::WineRunnerWindow(Gtk::Window& parent)
   set_transient_for(parent);
   set_default_size(950, 540);
   set_modal(true);
+  WindowKeys::close_on_escape(*this);
 
   create_layout();
 
@@ -108,14 +110,14 @@ void WineRunnerWindow::set_bottle_wine_bin_paths_provider(const std::function<st
 
 void WineRunnerWindow::create_layout()
 {
-  hint_label.set_markup("<big><b>Tip:</b> Downloaded Wine runners can be selected in the Edit window and when creating a new machine.</big>");
-  hint_label.set_margin_top(4);
-  hint_label.set_margin_bottom(4);
-  hint_label.set_halign(Gtk::Align::CENTER);
+  hint_label.set_text("Choose an installed runner when creating or editing a machine.");
+  hint_label.set_wrap(true);
+  hint_label.set_xalign(0);
+  hint_label.add_css_class("dim-label");
 
   // Sidebar (categories) on the left, the stack with the pages on the right
   sidebar_stack_box.set_orientation(Gtk::Orientation::HORIZONTAL);
-  sidebar_stack_box.set_spacing(6);
+  sidebar_stack_box.set_spacing(12);
   sidebar_stack_box.set_expand();
   stack.set_expand();
   stack.set_transition_type(Gtk::StackTransitionType::CROSSFADE);
@@ -126,6 +128,7 @@ void WineRunnerWindow::create_layout()
   installed_vbox.set_spacing(6);
   installed_vbox.set_margin(10);
   installed_empty_label.set_markup("<i>No Wine runners installed yet.\n\nPick a Wine build on the left, choose a version and press install.</i>");
+  installed_empty_label.set_wrap(true);
   installed_empty_label.set_halign(Gtk::Align::CENTER);
   installed_empty_label.set_valign(Gtk::Align::CENTER);
   installed_empty_label.set_expand();
@@ -165,7 +168,7 @@ void WineRunnerWindow::create_layout()
   sidebar_stack_box.append(stack);
 
   runner_box.set_orientation(Gtk::Orientation::VERTICAL);
-  runner_box.set_margin(5);
+  runner_box.set_margin(12);
   runner_box.set_spacing(8);
   runner_box.append(hint_label);
   runner_box.append(sidebar_stack_box);
@@ -249,13 +252,19 @@ void WineRunnerWindow::refresh_installed_list()
     auto* name_label = Gtk::make_managed<Gtk::Label>();
     name_label->set_markup("<b>" + Glib::Markup::escape_text(runner.display_name) + "</b>");
     name_label->set_xalign(0.0);
+    name_label->set_wrap(true);
+    name_label->set_wrap_mode(Pango::WrapMode::WORD_CHAR);
     auto* sub_label = Gtk::make_managed<Gtk::Label>();
     Glib::ustring wine_version = runner.wine_version.empty() ? "not queried" : runner.wine_version;
-    // Only flag WoW64 builds (64-bit-only); regular builds support both 32 & 64-bit bottles.
-    Glib::ustring arch = runner.wow64 ? " — WoW64" : "";
-    sub_label->set_markup("<small>Wine version: " + Glib::Markup::escape_text(wine_version) + " — " + Glib::Markup::escape_text(runner.name) + arch +
-                          "</small>");
+    Glib::ustring details = "Wine version: " + wine_version;
+    if (runner.name != runner.display_name)
+      details += " — " + runner.name;
+    if (runner.wow64)
+      details += " — WoW64";
+    sub_label->set_markup("<small>" + Glib::Markup::escape_text(details) + "</small>");
     sub_label->set_xalign(0.0);
+    sub_label->set_wrap(true);
+    sub_label->set_wrap_mode(Pango::WrapMode::WORD_CHAR);
     sub_label->add_css_class("dim-label");
 
     auto* label_vbox = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 2);

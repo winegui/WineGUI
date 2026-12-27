@@ -42,6 +42,8 @@ struct BottleConfigData
   int debug_log_level = 0;
   std::vector<std::pair<std::string, std::string>> env_vars;
   int config_version = 0;
+  MachineLibrary library;
+  std::string load_error; // A failed read must never be saved as a complete configuration.
 };
 
 /**
@@ -56,6 +58,9 @@ public:
   static bool
   write_config_file(const std::string& prefix_path, const BottleConfigData& bottle_config, const std::map<int, ApplicationData>& app_list);
   static std::tuple<BottleConfigData, std::map<int, ApplicationData>> read_config_file(const std::string& prefix_path);
+  static bool matches_machine(const MachineIdentity& target);
+  static bool write_favourites(const std::string& prefix_path, const MachineLibrary& library);
+  static std::string new_id();
   static BottleConfigData get_default_config(const std::string& prefix_path);
 
 private:

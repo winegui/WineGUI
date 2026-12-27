@@ -21,6 +21,8 @@
 #include "remove_app_window.h"
 #include "bottle_config_file.h"
 #include "bottle_item.h"
+#include "shortcut_label.h"
+#include "window_keys.h"
 #include <iostream>
 
 /**
@@ -28,60 +30,43 @@
  * \param parent Reference to parent GTK Window
  */
 RemoveAppWindow::RemoveAppWindow(Gtk::Window& parent)
-    : vbox(Gtk::Orientation::VERTICAL, 4),
-      hbox_buttons(Gtk::Orientation::HORIZONTAL, 4),
-      header_remove_app_label("Remove Application shortcut(s)"),
-      header_remove_description_label("Select one or more shortcuts you want to remove,\n then press the \"Remove selected\" button."),
+    : vbox(Gtk::Orientation::VERTICAL, 12),
+      hbox_buttons(Gtk::Orientation::HORIZONTAL, 8),
       select_all_button("Select all"),
-      unselect_all_button("Unselect all"),
+      unselect_all_button("Deselect all"),
       remove_selected_button("Remove selected"),
       cancel_button("Cancel"),
       active_bottle_(nullptr)
 {
   set_transient_for(parent);
-  set_title("Remove Application shortcut(s)");
-  set_default_size(400, 450);
+  set_title("Remove Shortcuts");
+  set_default_size(520, 360);
   set_modal(true);
-  Pango::FontDescription fd_label;
-  fd_label.set_size(12 * PANGO_SCALE);
-  fd_label.set_weight(Pango::Weight::BOLD);
-  auto font_label = Pango::Attribute::create_attr_font_desc(fd_label);
-  Pango::AttrList attr_list_header_label;
-  attr_list_header_label.insert(font_label);
-  header_remove_app_label.set_attributes(attr_list_header_label);
-  header_remove_app_label.set_margin_top(5);
-  header_remove_app_label.set_margin_bottom(5);
-
-  app_list_box.set_margin_top(5);
-  app_list_box.set_margin_end(5);
-  app_list_box.set_margin_bottom(6);
-  app_list_box.set_margin_start(6);
+  WindowKeys::close_on_escape(*this);
+  vbox.set_margin(12);
   app_list_box.set_can_focus(true);
   app_list_box.set_selection_mode(Gtk::SelectionMode::MULTIPLE);
   app_list_box.set_vexpand(true);
   app_list_box.set_hexpand(true);
   app_list_box.set_halign(Gtk::Align::FILL);
 
-  select_all_button.set_margin_start(5);
-  select_all_button.set_margin_end(5);
-  app_list_box.set_halign(Gtk::Align::FILL);
-  unselect_all_button.set_margin_start(5);
-  unselect_all_button.set_margin_end(5);
-  app_list_box.set_halign(Gtk::Align::FILL);
-
-  hbox_buttons.set_halign(Gtk::Align::END);
-  hbox_buttons.set_margin(6);
+  hbox_buttons.append(select_all_button);
+  hbox_buttons.append(unselect_all_button);
+  remove_selected_button.set_hexpand(true);
+  remove_selected_button.set_halign(Gtk::Align::END);
   hbox_buttons.append(remove_selected_button);
   hbox_buttons.append(cancel_button);
 
-  vbox.append(header_remove_app_label);
-  vbox.append(header_remove_description_label);
+  auto* hint = Gtk::make_managed<Gtk::Label>("Removing shortcuts leaves the applications installed.");
+  hint->set_wrap(true);
+  hint->set_xalign(0);
+  vbox.append(*hint);
   auto scroll = Gtk::make_managed<Gtk::ScrolledWindow>();
   scroll->set_child(app_list_box);
+  scroll->set_has_frame(true);
+  scroll->set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
   scroll->set_vexpand(true);
   vbox.append(*scroll);
-  vbox.append(select_all_button);
-  vbox.append(unselect_all_button);
   vbox.append(hbox_buttons);
   set_child(vbox);
 
@@ -142,15 +127,15 @@ void RemoveAppWindow::show_filtered(const Glib::ustring& query)
     {
       if (Glib::ustring(app_data.name + " " + app_data.description).casefold().find(query.casefold()) == Glib::ustring::npos)
         continue;
-      std::string label_name = (!app_data.description.empty()) ? app_data.name + " - " + app_data.description : app_data.name;
-      Gtk::Label* label = Gtk::manage(new Gtk::Label(label_name));
+      auto& label = make_shortcut_label(app_data);
+      label.set_margin(6);
       displayed_ids.push_back(app_data.id);
-      app_list_box.append(*label);
+      app_list_box.append(label);
     }
   }
   if (displayed_ids.empty())
     return;
-  header_remove_app_label.set_text("Remove shortcuts from " + active_bottle_->name() + "?");
+  set_title("Remove Shortcuts - " + active_bottle_->name());
   // Call parent present
   present();
   // Unselect items by default
@@ -206,10 +191,7 @@ void RemoveAppWindow::on_remove_selected_button_clicked()
       // Save application to bottle config
       if (!BottleConfigFile::write_config_file(prefix_path, bottle_config, app_list))
       {
-        Gtk::MessageDialog dialog(*this, "Error occurred during saving bottle config file.", false, Gtk::MessageType::ERROR, Gtk::ButtonsType::OK);
-        dialog.set_title("An error has occurred!");
-        dialog.set_modal(true);
-        dialog.present();
+        error_dialog_.show_message("Could not save the machine configuration. The shortcuts were not removed.");
       }
       else
       {
@@ -221,20 +203,12 @@ void RemoveAppWindow::on_remove_selected_button_clicked()
     }
     else
     {
-      Gtk::MessageDialog dialog(*this, "You have not selected anything to remove. Select one or more shortcuts or press the cancel button.", false,
-                                Gtk::MessageType::WARNING, Gtk::ButtonsType::OK);
-      dialog.set_title("Nothing selected?");
-      dialog.set_modal(true);
-      dialog.present();
+      error_dialog_.show_message("Select at least one shortcut to remove.");
     }
   }
   else
   {
-    Gtk::MessageDialog dialog(*this, "Error occurred during saving, because there is no active Windows machine set.", false, Gtk::MessageType::ERROR,
-                              Gtk::ButtonsType::OK);
-    dialog.set_title("Error during remove application saving");
-    dialog.set_modal(true);
-    dialog.present();
+    error_dialog_.show_message("Select a machine before removing shortcuts.");
     std::cout << "Error: No current Windows machine is set. Change won't be saved." << std::endl;
   }
 }

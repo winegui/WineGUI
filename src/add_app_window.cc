@@ -23,6 +23,7 @@
 #include "bottle_item.h"
 #include "gtkmm/filechooser.h"
 #include "gtkmm/filechooserdialog.h"
+#include "window_keys.h"
 #include <filesystem>
 
 /**
@@ -30,27 +31,30 @@
  * \param parent Reference to parent GTK Window
  */
 AddAppWindow::AddAppWindow(Gtk::Window& parent)
-    : vbox(Gtk::Orientation::VERTICAL, 4),
-      hbox_buttons(Gtk::Orientation::HORIZONTAL, 4),
-      header_add_app_label("Add Application shortcut"),
-      name_label("Application name: "),
-      description_label("Description: "),
-      command_label("Command: "),
-      select_executable_button("Select executable..."),
+    : vbox(Gtk::Orientation::VERTICAL, 12),
+      hbox_buttons(Gtk::Orientation::HORIZONTAL, 8),
+      name_label("Application name:"),
+      description_label("Description:"),
+      command_label("Command:"),
+      select_executable_button("Browse…"),
       save_button("Save"),
       cancel_button("Cancel"),
       active_bottle_(nullptr)
 {
   set_transient_for(parent);
-  set_title("Add new Application shortcut");
-  set_default_size(500, 200);
+  set_title("Add Shortcut");
+  set_default_size(540, 190);
   set_modal(true);
+  WindowKeys::close_on_escape(*this);
 
   set_default_values();
 
   create_layout();
 
-  // Signals
+  auto clear_error = [this] { error_label.set_visible(false); };
+  command_entry.signal_changed().connect(clear_error);
+  name_entry.signal_changed().connect(clear_error);
+  description_entry.signal_changed().connect(clear_error);
   select_executable_button.signal_clicked().connect(sigc::mem_fun(*this, &AddAppWindow::on_select_file));
   cancel_button.signal_clicked().connect(sigc::mem_fun(*this, &AddAppWindow::on_cancel_button_clicked));
   save_button.signal_clicked().connect(sigc::mem_fun(*this, &AddAppWindow::on_save_button_clicked));
@@ -74,22 +78,15 @@ AddAppWindow::~AddAppWindow()
 
 void AddAppWindow::create_layout()
 {
-  add_app_grid.set_margin_top(5);
-  add_app_grid.set_margin_end(5);
-  add_app_grid.set_margin_bottom(6);
-  add_app_grid.set_margin_start(6);
-  add_app_grid.set_column_spacing(6);
+  vbox.set_margin(12);
+  add_app_grid.set_column_spacing(12);
   add_app_grid.set_row_spacing(8);
-
-  Pango::FontDescription fd_label;
-  fd_label.set_size(12 * PANGO_SCALE);
-  fd_label.set_weight(Pango::Weight::BOLD);
-  auto font_label = Pango::Attribute::create_attr_font_desc(fd_label);
-  Pango::AttrList attr_list_header_label;
-  attr_list_header_label.insert(font_label);
-  header_add_app_label.set_attributes(attr_list_header_label);
-  header_add_app_label.set_margin_top(5);
-  header_add_app_label.set_margin_bottom(5);
+  select_executable_button.set_tooltip_text("Select an executable");
+  description_entry.set_placeholder_text("Optional");
+  error_label.set_wrap(true);
+  error_label.set_xalign(0);
+  error_label.add_css_class("error");
+  error_label.set_visible(false);
 
   name_label.set_halign(Gtk::Align::END);
   description_label.set_halign(Gtk::Align::END);
@@ -110,12 +107,11 @@ void AddAppWindow::create_layout()
   add_app_grid.set_halign(Gtk::Align::FILL);
 
   hbox_buttons.set_halign(Gtk::Align::END);
-  hbox_buttons.set_margin(6);
   hbox_buttons.append(save_button);
   hbox_buttons.append(cancel_button);
 
-  vbox.append(header_add_app_label);
   vbox.append(add_app_grid);
+  vbox.append(error_label);
   vbox.append(hbox_buttons);
   set_child(vbox);
 }
@@ -142,8 +138,8 @@ void AddAppWindow::open(ApplicationData app)
   if (!active_bottle_)
     return;
   editing_id = app.id;
-  set_title(editing_id.empty() ? "Add shortcut" : "Edit shortcut");
-  header_add_app_label.set_text(get_title() + " — " + active_bottle_->name());
+  set_title((editing_id.empty() ? "Add Shortcut - " : "Edit Shortcut - ") + active_bottle_->name());
+  error_label.set_visible(false);
   name_entry.set_text(app.name);
   description_entry.set_text(app.description);
   command_entry.set_text(app.command);
@@ -230,11 +226,9 @@ void AddAppWindow::on_save_button_clicked()
     // Check if all fields are filled-in
     if (name_entry.get_text().empty() || command_entry.get_text().empty())
     {
-      Gtk::MessageDialog dialog(*this, "You forgot to fill-in the name and command (only the description is optional).", false,
-                                Gtk::MessageType::ERROR, Gtk::ButtonsType::OK);
-      dialog.set_title("Error during new application saving");
-      dialog.set_modal(true);
-      dialog.present();
+      error_label.set_text("Enter an application name and command.");
+      error_label.set_visible(true);
+      (command_entry.get_text().empty() ? command_entry : name_entry).grab_focus();
     }
     else
     {
@@ -255,7 +249,8 @@ void AddAppWindow::on_save_button_clicked()
         auto found = std::find_if(app_list.begin(), app_list.end(), [this](const auto& pair) { return pair.second.id == editing_id; });
         if (found == app_list.end())
         {
-          header_add_app_label.set_text("Shortcut no longer exists. Close and refresh.");
+          error_label.set_text("This shortcut no longer exists. Close and refresh.");
+          error_label.set_visible(true);
           return;
         }
         new_index = found->first;
@@ -263,19 +258,15 @@ void AddAppWindow::on_save_button_clicked()
       }
       else
       {
-        auto id = g_uuid_string_random();
-        new_app.id = id;
-        g_free(id);
+        new_app.id = BottleConfigFile::new_id();
       }
       app_list[new_index] = new_app;
 
       // Save application to bottle config
       if (!BottleConfigFile::write_config_file(prefix_path, bottle_config, app_list))
       {
-        Gtk::MessageDialog dialog(*this, "Error occurred during saving bottle config file.", false, Gtk::MessageType::ERROR, Gtk::ButtonsType::OK);
-        dialog.set_title("An error has occurred!");
-        dialog.set_modal(true);
-        dialog.present();
+        error_label.set_text("Could not save the machine configuration.");
+        error_label.set_visible(true);
       }
       else
       {
@@ -290,10 +281,7 @@ void AddAppWindow::on_save_button_clicked()
   }
   else
   {
-    Gtk::MessageDialog dialog(*this, "Error occurred during saving, because there is no active Windows machine set.", false, Gtk::MessageType::ERROR,
-                              Gtk::ButtonsType::OK);
-    dialog.set_title("Error during new application saving");
-    dialog.set_modal(true);
-    dialog.present();
+    error_label.set_text("Select a machine before saving the shortcut.");
+    error_label.set_visible(true);
   }
 }

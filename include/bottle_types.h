@@ -191,7 +191,7 @@ namespace BottleTypes
     case 3:
       return "Also log warnings (Recommended for debugging)";
     case 4:
-      return "Log frames per seconds";
+      return "Log frames per second";
     case 5:
       return "Disable D3D/GL messages (Could improve performance)";
     case 6:

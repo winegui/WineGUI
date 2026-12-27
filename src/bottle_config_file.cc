@@ -21,10 +21,101 @@
 #include "bottle_config_file.h"
 #include "helper.h"
 #include <algorithm>
+#include <filesystem>
 #include <glibmm.h>
 #include <iostream>
 #include <set>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+
+namespace
+{
+  // Older machines already have a freshly generated default ID. Keep it only
+  // when the file has no valid UUID, and persist it before recording history.
+  bool read_library(Glib::KeyFile& file, MachineLibrary& library)
+  {
+    const auto id = file.has_key("General", "MachineId") ? file.get_value("General", "MachineId") : Glib::ustring{};
+    const bool assigned = !g_uuid_string_is_valid(id.c_str());
+    if (assigned)
+      file.set_string("General", "MachineId", library.machine_id);
+    else
+      library.machine_id = id.raw();
+
+    // A malformed optional list must not discard the rest of the machine configuration.
+    if (file.has_group("Favourites") && file.has_key("Favourites", "Applications"))
+    {
+      try
+      {
+        for (const auto& key : file.get_string_list("Favourites", "Applications"))
+          library.favourites.insert(key.raw());
+      }
+      catch (const Glib::Error& error)
+      {
+        std::cerr << "Could not read favourites: " << error.what() << std::endl;
+      }
+    }
+    return assigned;
+  }
+
+  void set_favourites(Glib::KeyFile& file, const std::set<std::string>& favourites)
+  {
+    const std::vector<Glib::ustring> keys(favourites.begin(), favourites.end());
+    file.set_string_list("Favourites", "Applications", keys);
+  }
+
+  bool prune_missing_shortcuts(MachineLibrary& library, const std::set<std::string>& ids)
+  {
+    constexpr std::string_view prefix = "custom:";
+    return std::erase_if(library.favourites, [&](const auto& key) { return key.starts_with(prefix) && !ids.contains(key.substr(prefix.size())); }) !=
+           0;
+  }
+}
+
+std::string BottleConfigFile::new_id()
+{
+  auto* uuid = g_uuid_string_random();
+  std::string id(uuid);
+  g_free(uuid);
+  return id;
+}
+
+// Unlike loading a machine, checking an edit target must never initialise or migrate a file.
+bool BottleConfigFile::matches_machine(const MachineIdentity& target)
+{
+  if (target.prefix.empty() || !g_uuid_string_is_valid(target.machine_id.c_str()))
+    return false;
+  try
+  {
+    auto file = Glib::KeyFile::create();
+    return file->load_from_file(Glib::build_filename(target.prefix, "winegui.ini")) &&
+           file->get_string("General", "MachineId").raw() == target.machine_id;
+  }
+  catch (const Glib::Error&)
+  {
+    return false;
+  }
+}
+
+// Change only the favourite list, retaining other settings, comments and shortcut IDs.
+bool BottleConfigFile::write_favourites(const std::string& prefix_path, const MachineLibrary& library)
+{
+  const auto path = Glib::build_filename(prefix_path, "winegui.ini");
+  try
+  {
+    auto file = Glib::KeyFile::create();
+    file->load_from_file(path, Glib::KeyFile::Flags::KEEP_COMMENTS | Glib::KeyFile::Flags::KEEP_TRANSLATIONS);
+    if (library.machine_id.empty() || file->get_string("General", "MachineId").raw() != library.machine_id)
+      return false;
+    set_favourites(*file, library.favourites);
+    return file->save_to_file(path);
+  }
+  catch (const Glib::Error& error)
+  {
+    std::cerr << "Could not save favourites: " << error.what() << std::endl;
+    return false;
+  }
+}
 
 /// Meyers BottleConfigFile
 BottleConfigFile::BottleConfigFile() = default;
@@ -52,12 +143,17 @@ bool BottleConfigFile::write_config_file(const std::string& prefix_path,
                                          const BottleConfigData& bottle_config,
                                          const std::map<int, ApplicationData>& app_list)
 {
+  if (!bottle_config.load_error.empty())
+    return false;
+
   bool success = false;
   std::string file_path = Glib::build_filename(prefix_path, "winegui.ini");
   try
   {
     auto keyfile = Glib::KeyFile::create();
     keyfile->set_integer("General", "ConfigVersion", CONFIG_VERSION_CURRENT);
+    const auto& id = bottle_config.library.machine_id;
+    keyfile->set_string("General", "MachineId", g_uuid_string_is_valid(id.c_str()) ? id : new_id());
     keyfile->set_string("General", "Name", bottle_config.name);
     keyfile->set_string("General", "Description", bottle_config.description);
     keyfile->set_string("Wine", "BinaryPath", bottle_config.wine_bin_path);
@@ -70,6 +166,7 @@ bool BottleConfigFile::write_config_file(const std::string& prefix_path,
     {
       keyfile->set_value("EnvironmentVariables", key, value);
     }
+    std::set<std::string> ids;
     // Save custom application list (if present)
     for (int i = 0; const auto& [_, app_data] : app_list)
     {
@@ -78,23 +175,20 @@ bool BottleConfigFile::write_config_file(const std::string& prefix_path,
       keyfile->set_string(group_name, "Name", app_data.name);
       keyfile->set_string(group_name, "Description", app_data.description);
       keyfile->set_string(group_name, "Command", app_data.command);
-      if (!app_data.id.empty())
-        keyfile->set_string(group_name, "Id", app_data.id);
-      else
-      {
-        auto uuid = g_uuid_string_random();
-        keyfile->set_string(group_name, "Id", uuid);
-        g_free(uuid);
-      }
+      const auto app_id = app_data.id.empty() ? new_id() : app_data.id;
+      keyfile->set_string(group_name, "Id", app_id);
+      ids.insert(app_id);
       i++;
     }
 
+    auto library = bottle_config.library;
+    prune_missing_shortcuts(library, ids);
+    set_favourites(*keyfile, library.favourites);
     success = keyfile->save_to_file(file_path);
   }
   catch (const Glib::Error& ex)
   {
-    std::cerr << "Error: Exception while loading key file: " << ex.what() << std::endl;
-    // will return default values
+    std::cerr << "Error: Exception while saving key file: " << ex.what() << std::endl;
   }
   return success;
 }
@@ -111,25 +205,42 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
   BottleConfigData bottle_config = get_default_config(prefix_path);
   std::map<int, ApplicationData> app_list;
 
-  // Check if config file exists
-  if (!Glib::file_test(file_path, Glib::FileTest::IS_REGULAR))
+  auto failed_read = [&](const std::string& reason)
   {
-    // Config file doesn't exist, make a new file with default configs, return default config data below
-    BottleConfigFile::write_config_file(prefix_path, bottle_config, app_list);
-  }
-  else
+    // Drop partial results, including generated IDs. Keep this machine visible
+    // but do not use defaults to launch programs or rewrite its configuration.
+    bottle_config = get_default_config(prefix_path);
+    bottle_config.library = {};
+    bottle_config.load_error = "Could not read winegui.ini. Repair the file and refresh the machine.\n" + reason;
+    app_list.clear();
+    std::cerr << file_path << ": " << reason << std::endl;
+  };
+
+  try
   {
-    // Config file exists, read it
-    try
+    // Only initialise a genuinely absent file. A dangling symlink or an
+    // inaccessible path must not be replaced with a default configuration.
+    if (!std::filesystem::exists(std::filesystem::symlink_status(file_path)))
     {
+      if (!write_config_file(prefix_path, bottle_config, app_list))
+        bottle_config.library.machine_id.clear();
+    }
+    else
+    {
+      if (!std::filesystem::is_regular_file(file_path))
+        throw std::runtime_error("Expected a regular configuration file.");
       auto keyfile = Glib::KeyFile::create();
       keyfile->load_from_file(file_path, Glib::KeyFile::Flags::KEEP_COMMENTS | Glib::KeyFile::Flags::KEEP_TRANSLATIONS);
 
-      int config_version = detect_config_version(keyfile);
-      bool needs_save = migrate_config(keyfile, config_version);
+      const int config_version = detect_config_version(keyfile);
+      if (config_version < CONFIG_VERSION_LEGACY || config_version > CONFIG_VERSION_CURRENT)
+        throw std::runtime_error("Unsupported configuration version " + std::to_string(config_version) + ".");
+      const bool needs_save = migrate_config(keyfile, config_version);
+      const auto description = [&](const Glib::ustring& group)
+      { return keyfile->has_key(group, "Description") ? keyfile->get_string(group, "Description") : Glib::ustring{}; };
 
       bottle_config.name = keyfile->get_string("General", "Name");
-      bottle_config.description = keyfile->get_string("General", "Description");
+      bottle_config.description = description("General");
       bottle_config.wine_bin_path = keyfile->get_string("Wine", "BinaryPath");
       // Tolerate a missing key (eg. a hand-edited config): throwing here would discard the whole
       // config file, including the name, description, environment variables and application list
@@ -140,6 +251,9 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
       bottle_config.logging_enabled = keyfile->get_boolean("Logging", "Enabled");
       bottle_config.debug_log_level = keyfile->get_integer("Logging", "DebugLevel");
       bottle_config.config_version = CONFIG_VERSION_CURRENT;
+
+      auto& library = bottle_config.library;
+      const bool assigned_machine_id = read_library(*keyfile, library);
 
       // Retrieve environment variables (if present)
       if (keyfile->has_group("EnvironmentVariables"))
@@ -159,16 +273,14 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
       {
         if (std::string(group).starts_with("Application"))
         {
-          app_list.insert(std::pair<int, ApplicationData>(
-              i, {keyfile->get_string(group, "Name"), keyfile->get_string(group, "Description"), keyfile->get_string(group, "Command")}));
+          app_list.insert(
+              std::pair<int, ApplicationData>(i, {keyfile->get_string(group, "Name"), description(group), keyfile->get_string(group, "Command")}));
           auto& app = app_list.at(i);
           if (keyfile->has_key(group, "Id"))
             app.id = keyfile->get_string(group, "Id");
           if (app.id.empty() || !ids.insert(app.id).second)
           {
-            auto uuid = g_uuid_string_random();
-            app.id = uuid;
-            g_free(uuid);
+            app.id = new_id();
             ids.insert(app.id);
             keyfile->set_string(group, "Id", app.id);
             assigned_ids = true;
@@ -177,9 +289,13 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
         }
       }
 
-      // Preserve unrelated keys and comments when only assigning shortcut IDs.
+      const bool pruned = prune_missing_shortcuts(library, ids);
+      if (pruned)
+        set_favourites(*keyfile, library.favourites);
+      // Commit migrations only after every required field has been read.
+      // Saving the loaded key file preserves comments and unrelated settings.
       bool saved = true;
-      if (assigned_ids && !needs_save)
+      if (needs_save || assigned_machine_id || assigned_ids || pruned)
       {
         try
         {
@@ -188,25 +304,26 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
         catch (const Glib::Error& error)
         {
           saved = false;
-          std::cerr << "Could not persist shortcut IDs: " << error.what() << std::endl;
+          std::cerr << "Could not persist machine library: " << error.what() << std::endl;
         }
       }
-      // Save config if migration was needed
-      if (needs_save)
-        saved = write_config_file(prefix_path, bottle_config, app_list);
       // A transient ID must never become a persisted favourite or launch reference.
+      if (!saved && assigned_machine_id)
+        library.machine_id.clear();
       if (!saved && assigned_ids)
       {
         for (auto& [_, app] : app_list)
           app.id.clear();
       }
     }
-    catch (const Glib::Error& ex)
-    {
-      std::cerr << "Error: Exception while loading config file: " << ex.what() << std::endl;
-      // Lets write a new config file and return the default values below
-      BottleConfigFile::write_config_file(prefix_path, bottle_config, app_list);
-    }
+  }
+  catch (const Glib::Error& ex)
+  {
+    failed_read(ex.what());
+  }
+  catch (const std::runtime_error& ex)
+  {
+    failed_read(ex.what());
   }
 
   return std::make_tuple(bottle_config, app_list);
@@ -219,14 +336,9 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
  */
 int BottleConfigFile::detect_config_version(Glib::RefPtr<Glib::KeyFile>& keyfile)
 {
-  try
-  {
-    return keyfile->get_integer("General", "ConfigVersion");
-  }
-  catch (const Glib::Error&)
-  {
-    return CONFIG_VERSION_LEGACY; // v1
-  }
+  if (!keyfile->has_key("General", "ConfigVersion"))
+    return CONFIG_VERSION_LEGACY;
+  return keyfile->get_integer("General", "ConfigVersion");
 }
 
 /**
@@ -245,6 +357,7 @@ BottleConfigData BottleConfigFile::get_default_config(const std::string& prefix_
   {
     config.name = Helper::get_folder_name(prefix_path);
   }
+  config.library.machine_id = new_id();
   config.description = "";
   config.wine_bin_path = "";
   config.use_wine64 = false;
@@ -291,8 +404,6 @@ bool BottleConfigFile::migrate_config(Glib::RefPtr<Glib::KeyFile>& keyfile, int 
     std::cout << "Migrating config from version " << current_version << " to version 4..." << std::endl;
     if (!keyfile->has_group("Performance") || !keyfile->has_key("Performance", "CpuCoreLimit"))
       keyfile->set_integer("Performance", "CpuCoreLimit", 0);
-    // cppcheck-suppress unreadVariable
-    current_version = 4;
   }
 
   // Always write version if it doesn't match current

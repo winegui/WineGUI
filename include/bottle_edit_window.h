@@ -20,6 +20,9 @@
  */
 #pragma once
 
+#include "app_list_struct.h"
+#include "dialog_window.h"
+
 #include "bottle_types.h"
 #include "busy_dialog.h"
 #include <gtkmm.h>
@@ -35,7 +38,7 @@ class BottleItem;
  */
 struct UpdateBottleStruct
 {
-  Glib::ustring prefix_path;
+  MachineIdentity target;
   Glib::ustring name;
   Glib::ustring folder_name;
   Glib::ustring wine_bin_path;
@@ -71,6 +74,7 @@ public:
   void show();
   void set_active_bottle(BottleItem* bottle);
   void reset_active_bottle();
+  void sync_hud_controls(const std::vector<std::pair<std::string, std::string>>& variables, bool changed_only);
   void bottle_removed();
   void refresh_wine_runner_list();
 
@@ -81,9 +85,11 @@ protected:
   // Child widgets
   Gtk::Box vbox;         /*!< main vertical box */
   Gtk::Box hbox_buttons; /*!< box for buttons */
-  Gtk::Grid edit_grid;   /*!< grid layout for form */
+  Gtk::Notebook tabs;
+  Gtk::Grid general_grid;
+  Gtk::Grid performance_grid;
+  Gtk::Grid advanced_grid;
 
-  Gtk::Label header_edit_label;                       /*!< header edit label */
   Gtk::Label name_label;                              /*!< name label */
   Gtk::Label folder_name_label;                       /*!< folder name label */
   Gtk::Label wine_runner_label;                       /*!< wine runner label */
@@ -124,6 +130,8 @@ protected:
   Gtk::Button delete_button;                          /*!< delete button */
   BusyDialog busy_dialog;                             /*!< Busy dialog, when the user should wait until install is finished */
 private:
+  DialogWindow error_dialog_{*this, DialogWindow::DialogType::ERROR};
+
   // Signal handlers
   void on_cancel_button_clicked();
   void on_save_button_clicked();
@@ -135,10 +143,16 @@ private:
 
   // Member functions
   void create_layout();
-  void custom_wine_bin_path_sensitive(bool sensitive);
+  void set_custom_path_visible(bool visible);
   void virtual_desktop_resolution_sensitive(bool sensitive);
   void log_level_sensitive(bool sensitive);
   void cpu_core_limit_sensitive(bool sensitive);
+
+  MachineIdentity edit_target_;
+  Gtk::Label target_notice_{"This machine is no longer available. Refresh or reopen Edit Machine."};
+  bool saving_ = false;
+  void update_target_actions();
+  bool check_target();
 
   BottleItem* active_bottle_; /*!< Current active bottle */
 };

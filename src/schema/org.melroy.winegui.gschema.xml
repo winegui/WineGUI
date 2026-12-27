@@ -21,6 +21,10 @@
       <default>280</default>
       <summary>The paned position</summary>
     </key>
+    <key name="applications-width" type="i">
+      <default>250</default>
+      <summary>Width of the docked Applications pane including its divider</summary>
+    </key>
     <key name="position-divider-container-paned" type="i">
       <default>480</default>
       <summary>Contained paned position</summary>

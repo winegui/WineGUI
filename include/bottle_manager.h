@@ -23,6 +23,7 @@
 #include <gtkmm.h>
 #include <list>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -35,6 +36,7 @@ using std::string;
 class MainWindow;
 class SignalController;
 class BottleItem;
+struct MachineIdentity;
 
 /**
  * \class BottleManager
@@ -63,7 +65,7 @@ public:
                   BottleTypes::AudioDriver audio,
                   const Glib::ustring& wine_bin_path = "");
   void update_bottle(SignalController* caller,
-                     const Glib::ustring& prefix_path,
+                     const MachineIdentity& target,
                      const Glib::ustring& name,
                      const Glib::ustring& folder_name,
                      const Glib::ustring& wine_bin_path,
@@ -90,7 +92,7 @@ public:
 
   // Signal handlers
   void run_executable(string program, bool is_msi_file);
-  void run_program(string program, string key);
+  void run_program(string program, const string& key);
   void open_c_drive();
   void reboot();
   void update();
@@ -124,12 +126,11 @@ private:
   MainWindow& main_window_;
   string bottle_location_;
   std::list<BottleItem> bottles_;
+  std::set<string> deferred_winetricks_shortcuts_;
   BottleItem* active_bottle_;
   bool is_display_default_wine_machine_;
   bool is_wine64_bit_;
   bool is_logging_stderr_;
-  int previous_active_bottle_index_;
-  std::size_t previous_bottles_list_size_;
 
   //// error_message is used by both the GUI thread and NewBottle thread (used a 'temp' location)
   Glib::ustring error_message_;
@@ -145,13 +146,14 @@ private:
   virtual void on_error_gpu_test();
   virtual void on_error_thread();
   virtual void cleanup_install_update_winetricks_thread();
+  void on_winetricks_ready();
 
   static bool add_gallium_nine_shortcut(const string& wine_prefix);
   void install_or_update_winetricks_thread(bool install);
   GeneralConfigData load_and_save_general_config();
   bool is_bottle_not_null();
   string get_deinstall_mono_command();
-  string get_wine_version(const string& prefix_path, const string& wine_bin_path = "", bool use_wine64 = false);
+  static string get_wine_version(const string& prefix_path, const string& wine_bin_path = "", bool use_wine64 = false);
   std::vector<string> get_bottle_paths();
   std::list<BottleItem> create_wine_bottles(const std::vector<string>& bottle_dirs);
 };

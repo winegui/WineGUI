@@ -49,6 +49,7 @@ public:
   explicit DialogWindow(Gtk::Window& parent, DialogType type, const Glib::ustring& message = "", bool markup = false);
   virtual ~DialogWindow();
 
+  void show_message(const Glib::ustring& message);
   void set_message(const Glib::ustring& message, bool markup = false);
 
 protected:
@@ -57,7 +58,6 @@ protected:
   Gtk::Box hbox_buttons;
 
   Gtk::Image icon;
-  Gtk::Box text_vbox;
   Gtk::Label message_text;
 
   Gtk::Button ok_button;

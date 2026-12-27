@@ -18,7 +18,6 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-// cppcheck-suppress-file unusedPrivateFunction
 #include "helper.h"
 #include "wine_defaults.h"
 #include <algorithm>
@@ -27,6 +26,7 @@
 #include <chrono>
 #include <cstring>
 #include <ctime>
+#include <dirent.h>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
@@ -601,24 +601,10 @@ std::set<string> Helper::running_prefixes()
  */
 int Helper::determine_wine_executable()
 {
-  int return_status = -1;
-  // Try wine (32-bit or unified binary)
-  const auto& [exit_code32, _] = exec("command -v " + WineExecutable);
-  if (exit_code32 == 0)
-  {
-    return_status = 0;
-  }
-  // Try the separate wine64 binary
-  if (return_status != 0)
-  {
-    // cppcheck-suppress shadowVariable
-    const auto& [exit_code64, _] = exec("command -v " + WineExecutable64);
-    if (exit_code64 == 0)
-    {
-      return_status = 1;
-    }
-  }
-  return return_status;
+  // Prefer the unified binary when both are installed.
+  if (exec("command -v " + WineExecutable).first == 0)
+    return 0;
+  return exec("command -v " + WineExecutable64).first == 0 ? 1 : -1;
 }
 
 /**
@@ -842,7 +828,10 @@ string Helper::build_winetricks_command(const string& wine_bin_path, const strin
     return build_runner_environment(false, wine_bin_path) + "PROTONPATH=" + shell_quote(proton_root.value()) + " " +
            shell_quote(get_umu_executable_location()) + " winetricks " + arguments;
   }
-  return build_runner_environment(prefer_wine64, wine_bin_path) + shell_quote(get_winetricks_location()) + " " + arguments;
+  const auto script = get_winetricks_location();
+  if (script.empty())
+    throw std::runtime_error("Winetricks is unavailable. Wait for the download to finish or check your connection and restart WineGUI.");
+  return build_runner_environment(prefer_wine64, wine_bin_path) + shell_quote(script) + " " + arguments;
 }
 
 vector<int> Helper::get_allowed_cpu_ids()
@@ -1080,22 +1069,23 @@ void Helper::create_wine_bottle(
  */
 void Helper::remove_wine_bottle(const string& prefix_path)
 {
-  if (Helper::dir_exists(prefix_path))
-  {
-    const auto& [exit_code, output] = exec("rm -rf \"" + prefix_path + "\" 2>&1");
-    if (exit_code != 0)
-    {
-      std::cerr << "Error: Couldn't remove Wine bottle. Wine prefix path: " << prefix_path << ", output: " << output << std::endl;
-      throw std::runtime_error("Something went wrong when removing the Windows Machine. Wine machine: " + get_folder_name(prefix_path) +
-                               "\n\nFull path location: " + prefix_path);
-    }
-  }
-  else
-  {
-    std::cerr << "Error: Couldn't remove Wine bottle, prefix path doesn't exists. Wine prefix path: " << prefix_path << "." << std::endl;
-    throw std::runtime_error("Could not remove Windows Machine, prefix is not a directory. Wine machine: " + get_folder_name(prefix_path) +
-                             "\n\nFull path location: " + prefix_path);
-  }
+  namespace fs = std::filesystem;
+  const fs::path path(prefix_path);
+  if (!path.has_filename() || path.filename() == "." || path.filename() == ".." || prefix_path.contains('\0'))
+    throw std::runtime_error("Invalid machine folder: " + prefix_path);
+
+  // Pass the literal folder name to the filesystem. Wine drive mappings are
+  // symlinks and must be removed without traversing their targets.
+  std::error_code error;
+  const auto status = fs::symlink_status(path, error);
+  if (error || (!fs::is_directory(status) && !fs::is_symlink(status)))
+    throw std::runtime_error("Cannot access the machine folder: " + prefix_path);
+
+  const auto removed = fs::remove_all(path, error);
+  if (error)
+    throw std::runtime_error("Could not remove " + prefix_path + ": " + error.message());
+  if (removed == 0)
+    throw std::runtime_error("Machine folder no longer exists: " + prefix_path);
 }
 
 /**
@@ -1106,48 +1096,111 @@ void Helper::remove_wine_bottle(const string& prefix_path)
  */
 void Helper::rename_wine_bottle_folder(const string& current_prefix_path, const string& new_prefix_path)
 {
-  if (Helper::dir_exists(current_prefix_path))
+  // A rename must never nest a prefix in, or replace, another machine.
+  if (!Helper::dir_exists(current_prefix_path))
+    throw std::runtime_error("Machine folder not found: " + current_prefix_path);
+  if (renameat2(AT_FDCWD, current_prefix_path.c_str(), AT_FDCWD, new_prefix_path.c_str(), RENAME_NOREPLACE) != 0)
   {
-    const auto& [exit_code, output] = exec("mv \"" + current_prefix_path + "\" \"" + new_prefix_path + "\" 2>&1");
-    if (exit_code != 0)
-    {
-      std::cerr << "Error: Couldn't rename Wine bottle. Wine prefix path: " << current_prefix_path << ", output: " << output << std::endl;
-      throw std::runtime_error("Failed to move the folder. Wine machine: " + get_folder_name(current_prefix_path) +
-                               "\n\nCurrent full path location: " + current_prefix_path + ". Tried to rename to: " + new_prefix_path);
-    }
-  }
-  else
-  {
-    std::cerr << "Error: Couldn't rename Wine bottle, prefix path doesn't exists. Wine prefix path: " << current_prefix_path << "." << std::endl;
-    throw std::runtime_error("Prefix is not a directory or not yet. Wine machine: " + get_folder_name(current_prefix_path) +
-                             "\n\nCurrent full path location: " + current_prefix_path + ". Tried to rename to: " + new_prefix_path);
+    const int error = errno;
+    if (error == EEXIST)
+      throw std::runtime_error("This folder already exists. Choose another folder name.");
+    throw std::runtime_error("Could not rename the machine folder: " + string(std::strerror(error)));
   }
 }
 
-/**
- * \brief Copy Wine bottle folder
- * \param[in] source_prefix_path Current source wine bottle path
- * \param[in] destination_prefix_path Destination wine bottle path
- * \throws runtime_error when we could not copy the Wine Bottle
- */
-void Helper::copy_wine_bottle_folder(const string& source_prefix_path, const string& destination_prefix_path)
+// Reserve the final path before Wine or the copier can write to it. Only a
+// successful initialization transfers ownership of this directory to the user.
+void Helper::initialize_machine_folder(const string& path, const std::function<void()>& initialize, const std::optional<string>& wine_bin_path)
 {
-  if (Helper::dir_exists(source_prefix_path))
+  if (mkdir(path.c_str(), 0700) != 0)
   {
-    const auto& [exit_code, output] = exec("cp -r \"" + source_prefix_path + "\" \"" + destination_prefix_path + "\" 2>&1");
-    if (exit_code != 0)
+    const int error = errno;
+    if (error == EEXIST)
+      throw std::runtime_error("This folder already exists. Choose another folder name.");
+    throw std::runtime_error("Could not create the machine folder: " + string(std::strerror(error)));
+  }
+
+  // Keep the inode open so it cannot be reused if the directory is replaced.
+  auto close_dir = [](DIR* dir) { closedir(dir); };
+  std::unique_ptr<DIR, decltype(close_dir)> folder(opendir(path.c_str()), close_dir);
+  struct stat created{};
+  if (!folder || fstat(dirfd(folder.get()), &created) != 0)
+    throw std::runtime_error("Could not verify the new machine folder: " + path);
+
+  try
+  {
+    initialize();
+  }
+  catch (const std::exception& failure)
+  {
+    const string reason = failure.what();
+    // Only creation starts Wine. Clones have no server to wait for.
+    if (wine_bin_path)
     {
-      std::cerr << "Error: Couldn't copy Wine bottle. Wine prefix path: " << source_prefix_path << ", output: " << output << std::endl;
-      throw std::runtime_error("Failed to copy the folder. Wine machine: " + get_folder_name(source_prefix_path) +
-                               "\n\nSource full path location: " + source_prefix_path + ". Tried to copy to destination: " + destination_prefix_path);
+      const auto result = wait_until_wineserver_is_terminated(path, *wine_bin_path);
+      if (result == WineServerWaitResult::TimedOut || (result == WineServerWaitResult::LaunchFailed && has_running_wine_application(path, true)))
+        throw std::runtime_error(reason + "\nWine is still running. The incomplete folder was kept at " + path);
     }
+
+    struct stat current{};
+    if (lstat(path.c_str(), &current) != 0 || current.st_dev != created.st_dev || current.st_ino != created.st_ino)
+      throw std::runtime_error(reason + "\nThe machine folder changed during setup. Check " + path);
+
+    std::error_code error;
+    std::filesystem::remove_all(path, error);
+    if (error)
+      throw std::runtime_error(reason + "\nCould not remove the incomplete folder " + path + ": " + error.message());
+    throw;
   }
-  else
+}
+
+void Helper::copy_wine_bottle_folder(const string& source_prefix_path,
+                                     const string& destination_prefix_path,
+                                     const std::function<void()>& finish_copy)
+{
+  namespace fs = std::filesystem;
+  if (!fs::is_directory(source_prefix_path))
+    throw std::runtime_error("Machine folder not found: " + source_prefix_path);
+
+  // Resolve the root and storage directory, including aliases, before creating
+  // anything. A copy inside the source would recursively copy itself.
+  const auto source = fs::canonical(source_prefix_path);
+  auto parent = fs::canonical(fs::absolute(destination_prefix_path).parent_path());
+  while (true)
   {
-    std::cerr << "Error: Couldn't copy Wine bottle, prefix path doesn't exists. Wine prefix path: " << source_prefix_path << std::endl;
-    throw std::runtime_error("Prefix is not a directory or not yet. Wine machine: " + get_folder_name(source_prefix_path) +
-                             "\n\nSource full path location: " + source_prefix_path + ". Tried to copy to: " + destination_prefix_path);
+    if (fs::equivalent(parent, source))
+      throw std::runtime_error("Choose a destination outside the original machine folder.");
+    if (parent == parent.root_path())
+      break;
+    parent = parent.parent_path();
   }
+
+  initialize_machine_folder(destination_prefix_path,
+                            [&]
+                            {
+                              // Preserve dosdevices links without traversing the host drives they point to.
+                              fs::copy(source, destination_prefix_path, fs::copy_options::recursive | fs::copy_options::copy_symlinks);
+                              if (finish_copy)
+                                finish_copy();
+                            });
+}
+
+static bool rebase_command(string& command, const string& old_prefix, const string& new_prefix)
+{
+  if (old_prefix.empty() || old_prefix == new_prefix || !command.starts_with(old_prefix) ||
+      (command.size() > old_prefix.size() && command[old_prefix.size()] != '/'))
+    return false;
+  command.replace(0, old_prefix.size(), new_prefix);
+  return true;
+}
+
+bool Helper::rebase_application_commands(std::map<int, ApplicationData>& apps, const string& old_prefix, const string& new_prefix)
+{
+  bool changed = false;
+  for (auto& [_, app] : apps)
+    if (rebase_command(app.command, old_prefix, new_prefix))
+      changed = true;
+  return changed;
 }
 
 /**
@@ -1799,7 +1852,7 @@ string Helper::log_level_to_winedebug_string(int log_level)
     return "fixme-all";
   case 3: // Warning + all (recommended for debugging)
     return "warn+all";
-  case 4: // Log Frames per seconds
+  case 4: // Log frames per second
     return "+fps";
   case 5: // Disable D3D messages / checking for GL errors
     return "-d3d";
@@ -2307,7 +2360,8 @@ bool Helper::create_desktop_file(const string& target_dir,
                                  const string& bottle_name,
                                  bool make_executable,
                                  const string& bottle_path,
-                                 const string& application_command)
+                                 const string& application_command,
+                                 const string& application_id)
 {
   // Ensure the target directory exists
   if (!dir_exists(target_dir))
@@ -2347,6 +2401,9 @@ bool Helper::create_desktop_file(const string& target_dir,
     auto desktop_entry = Glib::KeyFile::create();
     desktop_entry->load_from_data(contents);
     desktop_entry->set_string("Desktop Entry", "Exec", exec_line);
+    // An explicit empty ID marks a non-custom app. Only older exports omit this key.
+    if (!bottle_path.empty() && !application_command.empty())
+      desktop_entry->set_string("Desktop Entry", "X-WineGUI-ApplicationId", application_id);
     Helper::write_file(file_path, desktop_entry->to_data());
   }
   catch (const Glib::Error& error)
@@ -2377,13 +2434,74 @@ bool Helper::create_desktop_file(const string& target_dir,
   return true;
 }
 
+// Older managed exports have no ID. Link them only when both the original name
+// and command identify exactly one custom application in this prefix.
+static const ApplicationData*
+find_exported_application(const Glib::RefPtr<Glib::KeyFile>& file, const std::map<int, ApplicationData>& apps, const string& command)
+{
+  const bool legacy = !file->has_key("Desktop Entry", "X-WineGUI-ApplicationId");
+  const string id = legacy ? string{} : file->get_string("Desktop Entry", "X-WineGUI-ApplicationId").raw();
+  if (!legacy && id.empty())
+    return nullptr;
+  const auto name = file->get_string("Desktop Entry", "Name").raw();
+  const ApplicationData* match = nullptr;
+  for (const auto& [_, app] : apps)
+  {
+    if (app.id.empty() || (legacy ? app.name != name || app.command != command : app.id != id))
+      continue;
+    if (match)
+      return nullptr;
+    match = &app;
+  }
+  return match;
+}
+
+// Legacy shortcuts without a recoverable command can only have their prefix updated.
+static std::optional<string>
+exported_command(const Glib::RefPtr<Glib::KeyFile>& keyfile, bool managed, const std::map<int, ApplicationData>& app_list)
+{
+  if (managed && keyfile->has_key("Desktop Entry", "X-WineGUI-ApplicationCommand"))
+  {
+    gsize decoded_size = 0;
+    guchar* decoded = g_base64_decode(keyfile->get_string("Desktop Entry", "X-WineGUI-ApplicationCommand").c_str(), &decoded_size);
+    string command(reinterpret_cast<const char*>(decoded), decoded_size);
+    g_free(decoded);
+    if (const auto* app = find_exported_application(keyfile, app_list, command))
+    {
+      command = app->command;
+      keyfile->set_string("Desktop Entry", "X-WineGUI-ApplicationId", app->id);
+      keyfile->set_string("Desktop Entry", "Name", app->name);
+      keyfile->set_string("Desktop Entry", "Comment", app->description);
+    }
+
+    return command;
+  }
+  const string name = keyfile->get_string("Desktop Entry", "Name");
+  const ApplicationData* match = nullptr;
+  for (const auto& [_, app] : app_list)
+  {
+    if (app.name != name)
+      continue;
+    if (match)
+      return get_legacy_shortcut_command(keyfile->get_string("Desktop Entry", "Exec"));
+    match = &app;
+  }
+  if (match)
+    return match->command;
+  return get_legacy_shortcut_command(keyfile->get_string("Desktop Entry", "Exec"));
+}
+
 vector<string> Helper::refresh_managed_shortcuts(const string& old_bottle_name,
                                                  const string& old_prefix_path,
                                                  const BottleConfigData& bottle_config,
                                                  const std::map<int, ApplicationData>& app_list,
                                                  const string& new_prefix_path,
-                                                 bool managed_only)
+                                                 bool managed_only,
+                                                 std::set<string>* deferred_winetricks)
 {
+  // Never rebuild a working desktop entry from incomplete or fallback settings.
+  if (!bottle_config.load_error.empty())
+    return {};
   vector<string> failures;
   vector<string> directories{Glib::build_filename(Glib::get_user_data_dir(), "applications")};
   string desktop_dir = Glib::get_user_special_dir(Glib::UserDirectory::DESKTOP);
@@ -2419,78 +2537,19 @@ vector<string> Helper::refresh_managed_shortcuts(const string& old_bottle_name,
         if ((managed && marker_path != old_prefix_path) || (!managed && marker_name != old_bottle_name))
           continue;
 
-        string command;
-        bool refreshed_legacy_prefix_only = false;
-        if (managed && keyfile->has_key("Desktop Entry", "X-WineGUI-ApplicationCommand"))
+        if (auto resolved = exported_command(keyfile, managed, app_list))
         {
-          gsize decoded_size = 0;
-          guchar* decoded = g_base64_decode(keyfile->get_string("Desktop Entry", "X-WineGUI-ApplicationCommand").c_str(), &decoded_size);
-          command.assign(reinterpret_cast<const char*>(decoded), decoded_size);
-          g_free(decoded);
-        }
-        else
-        {
-          const string app_name = keyfile->get_string("Desktop Entry", "Name");
-          vector<string> matches;
-          for (const auto& [_, app] : app_list)
-          {
-            if (app.name == app_name)
-              matches.push_back(app.command);
-          }
-          if (matches.size() == 1)
-          {
-            command = matches.front();
-          }
-          else if (const std::optional<string> legacy_command = get_legacy_shortcut_command(keyfile->get_string("Desktop Entry", "Exec")))
-          {
-            command = legacy_command.value();
-          }
-          else
-          {
-            string legacy_exec = keyfile->get_string("Desktop Entry", "Exec");
-            if (old_prefix_path == new_prefix_path || old_prefix_path.empty())
-              continue;
+          auto& command = *resolved;
+          rebase_command(command, old_prefix_path, new_prefix_path);
 
-            size_t prefix_position = legacy_exec.find(old_prefix_path);
-            if (prefix_position == string::npos)
-              continue;
-            bool replaced_prefix = false;
-            while (prefix_position != string::npos)
-            {
-              const size_t prefix_end = prefix_position + old_prefix_path.size();
-              const bool starts_at_boundary = prefix_position == 0 || std::isspace(static_cast<unsigned char>(legacy_exec[prefix_position - 1])) ||
-                                              legacy_exec[prefix_position - 1] == '=' || legacy_exec[prefix_position - 1] == '\'' ||
-                                              legacy_exec[prefix_position - 1] == '"';
-              const bool ends_at_boundary = prefix_end == legacy_exec.size() || legacy_exec[prefix_end] == '/' ||
-                                            std::isspace(static_cast<unsigned char>(legacy_exec[prefix_end])) || legacy_exec[prefix_end] == '\'' ||
-                                            legacy_exec[prefix_end] == '"';
-              if (starts_at_boundary && ends_at_boundary)
-              {
-                legacy_exec.replace(prefix_position, old_prefix_path.size(), new_prefix_path);
-                replaced_prefix = true;
-                prefix_position = legacy_exec.find(old_prefix_path, prefix_position + new_prefix_path.size());
-              }
-              else
-              {
-                prefix_position = legacy_exec.find(old_prefix_path, prefix_position + old_prefix_path.size());
-              }
-            }
-            if (!replaced_prefix)
-              continue;
-            keyfile->set_string("Desktop Entry", "Exec", legacy_exec);
-            keyfile->set_string("Desktop Entry", "X-WineGUI-Bottle", bottle_config.name);
-            refreshed_legacy_prefix_only = true;
-          }
-        }
-
-        if (!refreshed_legacy_prefix_only)
-        {
-          if (old_prefix_path != new_prefix_path && command.starts_with(old_prefix_path) &&
-              (command.size() == old_prefix_path.size() || command[old_prefix_path.size()] == '/'))
+          // On first startup, ordinary Wine may still be waiting for the
+          // Winetricks download. GE-Proton supplies its own integration.
+          if (deferred_winetricks && command.ends_with("winetricks --gui -q") && !is_geproton_runner(bottle_config.wine_bin_path) &&
+              !file_exists(WinetricksExecutable))
           {
-            command.replace(0, old_prefix_path.size(), new_prefix_path);
+            deferred_winetricks->insert(new_prefix_path);
+            continue;
           }
-
           const string exec_line = build_desktop_exec_line(bottle_config.use_wine64, new_prefix_path, bottle_config.wine_bin_path, command,
                                                            bottle_config.env_vars, bottle_config.cpu_core_limit);
           gchar* encoded_command = g_base64_encode(reinterpret_cast<const guchar*>(command.data()), command.size());
@@ -2500,6 +2559,41 @@ vector<string> Helper::refresh_managed_shortcuts(const string& old_bottle_name,
           keyfile->set_string("Desktop Entry", "X-WineGUI-BottlePath", new_prefix_path);
           keyfile->set_string("Desktop Entry", "X-WineGUI-ApplicationCommand", encoded_command);
           g_free(encoded_command);
+        }
+        else
+        {
+          string legacy_exec = keyfile->get_string("Desktop Entry", "Exec");
+          if (old_prefix_path == new_prefix_path || old_prefix_path.empty())
+            continue;
+
+          size_t prefix_position = legacy_exec.find(old_prefix_path);
+          if (prefix_position == string::npos)
+            continue;
+          bool replaced_prefix = false;
+          while (prefix_position != string::npos)
+          {
+            const size_t prefix_end = prefix_position + old_prefix_path.size();
+            const bool starts_at_boundary = prefix_position == 0 || std::isspace(static_cast<unsigned char>(legacy_exec[prefix_position - 1])) ||
+                                            legacy_exec[prefix_position - 1] == '=' || legacy_exec[prefix_position - 1] == '\'' ||
+                                            legacy_exec[prefix_position - 1] == '"';
+            const bool ends_at_boundary = prefix_end == legacy_exec.size() || legacy_exec[prefix_end] == '/' ||
+                                          std::isspace(static_cast<unsigned char>(legacy_exec[prefix_end])) || legacy_exec[prefix_end] == '\'' ||
+                                          legacy_exec[prefix_end] == '"';
+            if (starts_at_boundary && ends_at_boundary)
+            {
+              legacy_exec.replace(prefix_position, old_prefix_path.size(), new_prefix_path);
+              replaced_prefix = true;
+              prefix_position = legacy_exec.find(old_prefix_path, prefix_position + new_prefix_path.size());
+            }
+            else
+            {
+              prefix_position = legacy_exec.find(old_prefix_path, prefix_position + old_prefix_path.size());
+            }
+          }
+          if (!replaced_prefix)
+            continue;
+          keyfile->set_string("Desktop Entry", "Exec", legacy_exec);
+          keyfile->set_string("Desktop Entry", "X-WineGUI-Bottle", bottle_config.name);
         }
 
         if (keyfile->to_data().raw() == original_contents)

@@ -20,17 +20,18 @@
  */
 #include "bottle_clone_window.h"
 #include "bottle_item.h"
+#include "machine_form.h"
+#include "window_keys.h"
 
 /**
  * \brief Constructor
  * \param parent Reference to parent GTK Window
  */
 BottleCloneWindow::BottleCloneWindow(Gtk::Window& parent)
-    : vbox(Gtk::Orientation::VERTICAL, 4),
-      hbox_buttons(Gtk::Orientation::HORIZONTAL, 4),
-      header_clone_label("Clone Existing Machine"),
-      name_label("New Name: "),
-      folder_name_label("New Folder Name: "),
+    : vbox(Gtk::Orientation::VERTICAL, 12),
+      hbox_buttons(Gtk::Orientation::HORIZONTAL, 8),
+      name_label("New Name:"),
+      folder_name_label("New Folder Name:"),
       description_label("New Description:"),
       clone_button("Clone"),
       cancel_button("Cancel"),
@@ -38,41 +39,28 @@ BottleCloneWindow::BottleCloneWindow(Gtk::Window& parent)
       active_bottle_(nullptr)
 {
   set_transient_for(parent);
-  set_default_size(400, 250);
+  set_default_size(480, 250);
   set_modal(true);
+  WindowKeys::close_on_escape(*this);
 
-  clone_grid.set_margin_top(5);
-  clone_grid.set_margin_end(5);
-  clone_grid.set_margin_bottom(6);
-  clone_grid.set_margin_start(6);
-  clone_grid.set_column_spacing(6);
+  vbox.set_margin(12);
+  clone_grid.set_column_spacing(12);
   clone_grid.set_row_spacing(8);
-
-  Pango::FontDescription fd_label;
-  fd_label.set_size(12 * PANGO_SCALE);
-  fd_label.set_weight(Pango::Weight::BOLD);
-  auto font_label = Pango::Attribute::create_attr_font_desc(fd_label);
-  Pango::AttrList attr_list_header_label;
-  attr_list_header_label.insert(font_label);
-  header_clone_label.set_attributes(attr_list_header_label);
-  header_clone_label.set_margin_top(5);
-  header_clone_label.set_margin_bottom(5);
 
   name_label.set_halign(Gtk::Align::END);
   folder_name_label.set_halign(Gtk::Align::END);
   name_label.set_tooltip_text("New name of the machine");
-  folder_name_label.set_tooltip_text("Do NOT keep this the same as the original machine folder (or a copy will not work)");
+  folder_name_label.set_tooltip_text("Choose a different folder for the copy");
 
-  description_label.set_halign(Gtk::Align::START);
+  description_label.set_halign(Gtk::Align::END);
+  description_label.set_valign(Gtk::Align::START);
   name_entry.set_hexpand(true);
   folder_name_entry.set_hexpand(true);
 
-  description_text_view.set_hexpand(true);
-  description_text_view.set_vexpand(true);
-  description_text_view.set_wrap_mode(Gtk::WrapMode::WORD_CHAR);
-  description_text_view.set_halign(Gtk::Align::FILL);
-  description_label.set_tooltip_text("Optional new description text to your machine");
+  MachineForm::configure_description(description_text_view);
+  description_label.set_tooltip_text("Optional description for the copy");
 
+  description_scrolled_window.set_has_frame(true);
   description_scrolled_window.set_child(description_text_view);
   description_scrolled_window.set_hexpand(true);
   description_scrolled_window.set_vexpand(true);
@@ -81,21 +69,13 @@ BottleCloneWindow::BottleCloneWindow(Gtk::Window& parent)
   clone_grid.attach(name_entry, 1, 0);
   clone_grid.attach(folder_name_label, 0, 1);
   clone_grid.attach(folder_name_entry, 1, 1);
-  clone_grid.attach(*Gtk::manage(new Gtk::Separator(Gtk::Orientation::HORIZONTAL)), 0, 8, 2);
-  clone_grid.attach(description_label, 0, 9, 2);
-  clone_grid.attach(description_scrolled_window, 0, 10, 2);
-  clone_grid.set_hexpand(true);
-  clone_grid.set_vexpand(true);
-  clone_grid.set_halign(Gtk::Align::FILL);
-  clone_grid.set_valign(Gtk::Align::FILL);
-  clone_grid.set_margin_bottom(5);
+  clone_grid.attach(description_label, 0, 2);
+  clone_grid.attach(description_scrolled_window, 1, 2);
 
   hbox_buttons.set_halign(Gtk::Align::END);
-  hbox_buttons.set_margin(6);
   hbox_buttons.append(clone_button);
   hbox_buttons.append(cancel_button);
 
-  vbox.append(header_clone_label);
   vbox.append(clone_grid);
   vbox.append(hbox_buttons);
   set_child(vbox);
@@ -204,4 +184,14 @@ void BottleCloneWindow::on_clone_button_clicked()
   clone_bottle_struct.description = description_text_view.get_buffer()->get_text();
   clone_bottle_struct.wine_bin_path = active_bottle_->wine_bin_path();
   clone_bottle.emit(clone_bottle_struct);
+}
+
+void BottleCloneWindow::clone_failed(const Glib::ustring& reason)
+{
+  busy_dialog.hide();
+  clone_button.set_sensitive(true);
+  folder_name_entry.grab_focus();
+  auto dialog = Gtk::AlertDialog::create("Could not clone machine");
+  dialog->set_detail(reason);
+  dialog->show(*this);
 }

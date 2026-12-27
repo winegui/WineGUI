@@ -60,6 +60,8 @@ BottleItem::BottleItem(const BottleItem& bottle_item) : BottleItem()
     debug_log_level_ = bottle_item.debug_log_level();
     env_vars_ = bottle_item.env_vars();
     app_list_ = bottle_item.app_list();
+    library = bottle_item.library;
+    config_error = bottle_item.config_error;
   }
 
   CreateUI();
@@ -171,7 +173,9 @@ void BottleItem::CreateUI()
     label->set_ellipsize(Pango::EllipsizeMode::END);
   }
   system_label.add_css_class("wg-secondary");
-  if (!status())
+  if (!config_error.empty())
+    problem_ = config_error;
+  else if (!status())
     problem_ = "Required prefix files are missing or unreadable. Check the prefix folder.";
   else if (wine_version_ == "?" || wine_version_.empty())
   {

@@ -639,6 +639,18 @@ TEST_F(HelperTest, BuildDesktopExecLineWinetricks)
   EXPECT_NE(std::find(args.begin(), args.end(), "WINESERVER=" + test_dir + "/system/bin/wineserver"), args.end());
 }
 
+TEST_F(HelperTest, WinetricksLauncherResolvesTheScriptAfterDownload)
+{
+  const auto script = Helper::get_winetricks_location();
+  const std::string command = "winetricks --gui -q";
+  fs::remove(script);
+  EXPECT_THROW(Helper::build_desktop_exec_line(false, test_dir, "", command), std::runtime_error);
+  write_executable(script, "#!/bin/sh\necho ready\n");
+  const auto args = desktop_arguments(Helper::build_desktop_exec_line(false, test_dir, "", command));
+  EXPECT_NE(std::find(args.begin(), args.end(), script), args.end());
+  EXPECT_EQ(Helper::run_program_under_wine(false, test_dir, 1, command), "ready\n");
+}
+
 TEST_F(HelperTest, BuildRunnerCommandUsesUmuForGEProton)
 {
   std::string runner_dir = test_dir + "/GE Proton11-3";
@@ -1172,6 +1184,235 @@ TEST_F(HelperTest, CreateDesktopFileWritesEntry)
   EXPECT_TRUE(contents.find("X-WineGUI-ApplicationCommand=bm90ZXBhZA==") != std::string::npos);
 }
 
+TEST_F(HelperTest, CopyAndRenameRequireAnUnusedDestination)
+{
+  const std::string source = test_dir + "/Source";
+  const std::string target = test_dir + "/Other";
+  fs::create_directories(source);
+  fs::create_directory(target);
+  std::ofstream(target + "/winegui.ini") << "keep me";
+  std::ofstream(source + "/winegui.ini") << "original";
+  fs::create_directory_symlink(target, test_dir + "/link");
+  for (const auto& destination : {target, test_dir + "/link", source})
+  {
+    EXPECT_THROW(Helper::copy_wine_bottle_folder(source, destination), std::runtime_error);
+    EXPECT_THROW(Helper::rename_wine_bottle_folder(source, destination), std::runtime_error);
+  }
+  EXPECT_EQ(Glib::file_get_contents(target + "/winegui.ini"), "keep me");
+  EXPECT_EQ(Glib::file_get_contents(source + "/winegui.ini"), "original");
+  EXPECT_FALSE(fs::exists(target + "/Source"));
+}
+
+TEST_F(HelperTest, CloneRejectsNestedStorageBeforeCopying)
+{
+  const auto source = test_dir + "/Source";
+  const auto storage = source + "/subdir";
+  fs::create_directories(storage);
+  fs::create_directory_symlink(storage, test_dir + "/alias");
+  for (const auto& target : {source + "/copy", storage + "/copy", test_dir + "/alias/copy"})
+  {
+    SCOPED_TRACE(target);
+    try
+    {
+      Helper::copy_wine_bottle_folder(source, target);
+      FAIL() << "Nested clone was accepted";
+    }
+    catch (const std::runtime_error& error)
+    {
+      EXPECT_NE(std::string(error.what()).find("outside the original"), std::string::npos);
+    }
+    EXPECT_FALSE(fs::exists(target));
+  }
+  Helper::copy_wine_bottle_folder(source, source + "-copy");
+  EXPECT_TRUE(fs::is_directory(source + "-copy/subdir"));
+}
+
+TEST_F(HelperTest, FailedCloneConfigurationLeavesNoDuplicateMachineId)
+{
+  const auto source = test_dir + "/Source";
+  const auto clone = test_dir + "/Copy";
+  fs::create_directory(source);
+  const auto original = BottleConfigFile::get_default_config(source);
+  ASSERT_TRUE(BottleConfigFile::write_config_file(source, original, {}));
+  auto fail_save = [&]
+  {
+    EXPECT_TRUE(fs::exists(clone + "/winegui.ini"));
+    throw std::runtime_error("Could not save clone configuration");
+  };
+  EXPECT_THROW(Helper::copy_wine_bottle_folder(source, clone, fail_save), std::runtime_error);
+  EXPECT_FALSE(fs::exists(clone));
+  EXPECT_EQ(std::get<0>(BottleConfigFile::read_config_file(source)).library.machine_id, original.library.machine_id);
+  Helper::copy_wine_bottle_folder(source, clone);
+  EXPECT_TRUE(fs::exists(clone + "/winegui.ini"));
+}
+
+TEST_F(HelperTest, FailedMachineSetupCanRetryWithoutFollowingDriveLinks)
+{
+  const auto target = test_dir + "/Retry";
+  const auto bin = test_dir + "/system/bin";
+  const auto outside = test_dir + "/outside";
+  fs::create_directory(outside);
+  std::ofstream(outside + "/keep") << "data";
+  auto fail_setup = [&]
+  {
+    fs::create_directory_symlink(outside, target + "/drive");
+    Helper::set_virtual_desktop(target, "invalid", false, bin);
+  };
+  EXPECT_THROW(Helper::initialize_machine_folder(target, fail_setup, bin), std::runtime_error);
+  EXPECT_FALSE(fs::exists(target));
+  EXPECT_EQ(Glib::file_get_contents(outside + "/keep"), "data");
+
+  Helper::initialize_machine_folder(target, [&] { std::ofstream(target + "/keep") << "retry"; }, bin);
+  EXPECT_THROW(Helper::initialize_machine_folder(target, fail_setup, bin), std::runtime_error);
+  EXPECT_EQ(Glib::file_get_contents(target + "/keep"), "retry");
+}
+
+TEST_F(HelperTest, FailedSetupDoesNotDeleteAReplacementDirectory)
+{
+  const auto target = test_dir + "/Replaced";
+  auto replace = [&]
+  {
+    fs::remove(target);
+    fs::create_directory(target);
+    std::ofstream(target + "/keep") << "replacement";
+    throw std::runtime_error("Interrupted");
+  };
+  EXPECT_THROW(Helper::initialize_machine_folder(target, replace), std::runtime_error);
+  EXPECT_EQ(Glib::file_get_contents(target + "/keep"), "replacement");
+}
+
+TEST_F(HelperTest, ClonePreservesDriveLinksAndRejectsRepeat)
+{
+  const std::string source = test_dir + "/My machine";
+  const std::string clone = source + "_copy";
+  fs::create_directories(source + "/dosdevices");
+  fs::create_directory(source + "/drive_c");
+  fs::create_directory_symlink("../drive_c", source + "/dosdevices/c:");
+  fs::create_symlink("/missing-device", source + "/dosdevices/d:");
+  std::ofstream(source + "/drive_c/test.txt") << "data";
+  Helper::copy_wine_bottle_folder(source, clone);
+  EXPECT_EQ(fs::read_symlink(clone + "/dosdevices/c:"), "../drive_c");
+  EXPECT_EQ(fs::read_symlink(clone + "/dosdevices/d:"), "/missing-device");
+  EXPECT_EQ(Glib::file_get_contents(clone + "/drive_c/test.txt"), "data");
+  EXPECT_THROW(Helper::copy_wine_bottle_folder(source, clone), std::runtime_error);
+}
+
+TEST_F(HelperTest, BuiltinShortcutDoesNotAdoptMatchingCustomId)
+{
+  const auto dir = Glib::build_filename(Glib::get_user_data_dir(), "applications");
+  const std::string file = "winegui-example-notepad.desktop";
+  const std::string prefix = test_dir + "/example";
+  ASSERT_TRUE(Helper::create_desktop_file(dir, file, "Notepad", "Text editor", "old-exec", "", "Example", false, prefix, "notepad"));
+  BottleConfigData config;
+  config.name = "Example";
+  std::map<int, ApplicationData> apps{{0, {"Notepad", "Custom", "notepad", "other"}}};
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix, true).empty());
+  apps.at(0).command = "winefile";
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix, true).empty());
+  auto entry = Glib::KeyFile::create();
+  ASSERT_TRUE(entry->load_from_file(dir + "/" + file));
+  EXPECT_TRUE(entry->get_string("Desktop Entry", "X-WineGUI-ApplicationId").empty());
+  EXPECT_EQ(entry->get_string("Desktop Entry", "Comment"), "Text editor");
+  EXPECT_EQ(entry->get_string("Desktop Entry", "Exec").raw(), Helper::build_desktop_exec_line(false, prefix, "", "notepad"));
+  fs::remove(dir + "/" + file);
+}
+
+TEST_F(HelperTest, RenamedApplicationKeepsNewPathAfterRefresh)
+{
+  const auto dir = Glib::build_filename(Glib::get_user_data_dir(), "applications");
+  const std::string file = "winegui-moved-editor.desktop";
+  const std::string source = test_dir + "/Old";
+  const std::string target = test_dir + "/Moved";
+  fs::create_directory(source);
+  BottleConfigData config;
+  config.name = "Moved";
+  std::map<int, ApplicationData> apps{{0, {"Editor", "", source + "/edit.exe", "id"}}, {1, {"Other", "", source + "2/app.exe", "other"}}};
+  ASSERT_TRUE(Helper::create_desktop_file(dir, file, "Editor", "", "old-exec", "", config.name, false, source, apps.at(0).command, "id"));
+  Helper::rename_wine_bottle_folder(source, target);
+  EXPECT_TRUE(Helper::rebase_application_commands(apps, source, target));
+  EXPECT_EQ(apps.at(1).command, source + "2/app.exe");
+  ASSERT_TRUE(BottleConfigFile::write_config_file(target, config, apps));
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, source, config, apps, target).empty());
+  const auto reloaded = std::get<1>(BottleConfigFile::read_config_file(target));
+  EXPECT_EQ(reloaded.at(0).command, target + "/edit.exe");
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, target, config, reloaded, target, true).empty());
+  auto entry = Glib::KeyFile::create();
+  ASSERT_TRUE(entry->load_from_file(dir + "/" + file));
+  EXPECT_EQ(entry->get_string("Desktop Entry", "Exec").raw(), Helper::build_desktop_exec_line(false, target, "", target + "/edit.exe"));
+  fs::remove(dir + "/" + file);
+}
+
+TEST_F(HelperTest, WinetricksRepairDefersOnlyUntilTheScriptIsInstalled)
+{
+  const auto dir = Glib::build_filename(Glib::get_user_data_dir(), "applications");
+  const std::string file = "winegui-tools-winetricks.desktop";
+  const std::string prefix = test_dir + "/tools";
+  const std::string command = "winetricks --gui -q";
+  ASSERT_TRUE(Helper::create_desktop_file(dir, file, "Winetricks", "", "old-exec", "", "Tools", false, prefix, command));
+  BottleConfigData config;
+  config.name = "Tools";
+  const auto script = Helper::get_winetricks_location();
+  fs::remove(script);
+  std::set<std::string> pending;
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, {}, prefix, true, &pending).empty());
+  EXPECT_TRUE(pending.contains(prefix));
+  EXPECT_NE(Glib::file_get_contents(dir + "/" + file).find("old-exec"), std::string::npos);
+  write_executable(script);
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, {}, prefix, true).empty());
+  EXPECT_NE(Glib::file_get_contents(dir + "/" + file).find(script), std::string::npos);
+  fs::remove(dir + "/" + file);
+}
+
+TEST_F(HelperTest, ManagedShortcutFollowsTheEditedApplicationId)
+{
+  const auto dir = Glib::build_filename(Glib::get_user_data_dir(), "applications");
+  const std::string prefix = test_dir + "/custom-prefix";
+  const std::string file = "winegui-office-editor.desktop";
+  const std::string renamed = dir + "/winegui-office-files.desktop";
+  fs::remove(renamed);
+  ASSERT_TRUE(Helper::create_desktop_file(dir, file, "Editor", "Old", "old-exec", "", "Office", false, prefix, "notepad", "editor-id"));
+
+  BottleConfigData config;
+  config.name = "Office";
+  std::map<int, ApplicationData> apps{{0, {"Editor", "Old", "notepad", "other-id"}}, {1, {"Files", "New", "winefile", "editor-id"}}};
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix, true).empty());
+  EXPECT_FALSE(fs::exists(dir + "/" + file));
+  auto entry = Glib::KeyFile::create();
+  ASSERT_TRUE(entry->load_from_file(renamed));
+  EXPECT_EQ(entry->get_string("Desktop Entry", "X-WineGUI-ApplicationId"), "editor-id");
+  EXPECT_EQ(entry->get_string("Desktop Entry", "X-WineGUI-ApplicationCommand"), "d2luZWZpbGU=");
+  EXPECT_EQ(entry->get_string("Desktop Entry", "Comment"), "New");
+  EXPECT_EQ(entry->get_string("Desktop Entry", "Exec").raw(), Helper::build_desktop_exec_line(false, prefix, "", "winefile"));
+  fs::remove(renamed);
+}
+
+TEST_F(HelperTest, OlderManagedShortcutRequiresAnUnambiguousNameAndCommand)
+{
+  const auto dir = Glib::build_filename(Glib::get_user_data_dir(), "applications");
+  const std::string prefix = test_dir + "/legacy-managed";
+  const std::string file = "winegui-work-editor.desktop";
+  ASSERT_TRUE(Helper::create_desktop_file(dir, file, "Editor", "", "old-exec", "", "Work", false, prefix, "notepad"));
+  BottleConfigData config;
+  config.name = "Work";
+  std::map<int, ApplicationData> apps{{0, {"Editor", "", "notepad", "one"}}, {1, {"Editor", "", "notepad", "two"}}};
+  auto entry = Glib::KeyFile::create();
+  // Simulate an export written before application IDs were recorded.
+  ASSERT_TRUE(entry->load_from_file(dir + "/" + file));
+  entry->remove_key("Desktop Entry", "X-WineGUI-ApplicationId");
+  ASSERT_TRUE(entry->save_to_file(dir + "/" + file));
+  auto refresh = [&]()
+  {
+    EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix, true).empty());
+    ASSERT_TRUE(entry->load_from_file(dir + "/" + file));
+  };
+  refresh();
+  EXPECT_FALSE(entry->has_key("Desktop Entry", "X-WineGUI-ApplicationId"));
+  apps.at(0).command = "winefile";
+  refresh();
+  EXPECT_EQ(entry->get_string("Desktop Entry", "X-WineGUI-ApplicationId"), "two");
+  fs::remove(dir + "/" + file);
+}
+
 TEST_F(HelperTest, RefreshManagedShortcutUsesCurrentBottleLaunchSettings)
 {
   const std::string target_dir = Glib::build_filename(Glib::get_user_data_dir(), "applications");
@@ -1559,4 +1800,32 @@ TEST_F(HelperTest, NonExecutableSelectedServerPreventsAllLaunchPaths)
   EXPECT_THROW(Helper::build_desktop_exec_line(false, test_dir, bin, "notepad"), std::runtime_error);
   EXPECT_EQ(Helper::wait_until_wineserver_is_terminated(test_dir, bin), WineServerWaitResult::LaunchFailed);
   EXPECT_FALSE(fs::exists(test_dir + "/trace"));
+}
+
+TEST_F(HelperTest, RemoveMachineUsesLiteralFolderNameAndPreservesDriveTargets)
+{
+  const auto sibling = fs::path(test_dir) / "Budget 026";
+  const auto selected = fs::path(test_dir) / "Budget $2026";
+  fs::create_directories(sibling);
+  std::ofstream(sibling / "keep.txt") << "untouched";
+  fs::create_directories(selected / "dosdevices");
+  fs::create_directory_symlink(sibling, selected / "dosdevices" / "z:");
+  Helper::remove_wine_bottle(selected.string());
+  EXPECT_FALSE(fs::exists(selected));
+  EXPECT_EQ(Glib::file_get_contents((sibling / "keep.txt").string()), "untouched");
+
+  const auto quoted = fs::path(test_dir) / "Bill's \"work\" folder";
+  fs::create_directory(quoted);
+  Helper::remove_wine_bottle(quoted.string());
+  EXPECT_FALSE(fs::exists(quoted));
+}
+
+TEST_F(HelperTest, RemoveMachineRejectsUnsafePathsAndLeavesFilesAlone)
+{
+  const auto marker = test_dir + "/keep.txt";
+  std::ofstream(marker) << "untouched";
+  EXPECT_THROW(Helper::remove_wine_bottle(test_dir + "/missing"), std::runtime_error);
+  EXPECT_THROW(Helper::remove_wine_bottle(test_dir + "/."), std::runtime_error);
+  EXPECT_THROW(Helper::remove_wine_bottle(marker), std::runtime_error);
+  EXPECT_EQ(Glib::file_get_contents(marker), "untouched");
 }

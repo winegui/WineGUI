@@ -21,6 +21,7 @@
 #include "about_dialog.h"
 #include "helper.h"
 #include "project_config.h"
+#include "window_keys.h"
 
 /**
  * \brief Constructor
@@ -34,6 +35,7 @@ AboutDialog::AboutDialog(Gtk::Window& parent)
   devs.emplace_back("Melroy van den Berg <melroy@melroy.org>");
 
   set_transient_for(parent);
+  WindowKeys::close_on_escape(*this);
   set_program_name("WineGUI");
   set_comments("The most user-friendly Wine manager.");
 

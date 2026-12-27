@@ -20,6 +20,7 @@
  */
 #pragma once
 
+#include <set>
 #include <string>
 
 /**
@@ -32,4 +33,19 @@ struct ApplicationData
   std::string description;
   std::string command;
   std::string id{}; // Stable across edits and Application.N renumbering
+};
+
+// Portable settings stored with the machine. Launch history stays local to the user.
+struct MachineLibrary
+{
+  std::string machine_id;
+  std::set<std::string> favourites;
+};
+
+// Snapshot the identity of a machine independently of the GTK row lifetime.
+struct MachineIdentity
+{
+  std::string machine_id;
+  std::string prefix;
+  bool operator==(const MachineIdentity&) const = default;
 };

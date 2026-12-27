@@ -74,6 +74,8 @@ public:
     swap(a.debug_log_level_, b.debug_log_level_);
     swap(a.env_vars_, b.env_vars_);
     swap(a.app_list_, b.app_list_);
+    swap(a.library, b.library);
+    swap(a.config_error, b.config_error);
   }
 
   BottleItem(Glib::ustring& name,
@@ -317,6 +319,13 @@ public:
   {
     return env_vars_;
   };
+  MachineIdentity identity() const
+  {
+    return {library.machine_id, wine_location_.raw()};
+  }
+  MachineLibrary library;
+  Glib::ustring config_error;
+
   /// set app list
   void app_list(const std::map<int, ApplicationData>& app_list)
   {

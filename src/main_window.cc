@@ -25,7 +25,9 @@
 #include "preferences_window.h"
 #include "project_config.h"
 #include "wine_runner_manager.h"
+#include <algorithm>
 #include <filesystem>
+#include <iterator>
 
 /**
  * \brief Constructor
@@ -96,8 +98,7 @@ MainWindow::MainWindow()
   // Machine and application actions
   // New button pressed signal
   new_button.signal_clicked().connect(sigc::mem_fun(*this, &MainWindow::on_new_bottle_button_clicked));
-  // Apply button signal
-  new_bottle_assistant_.signal_apply().connect(sigc::mem_fun(*this, &MainWindow::on_new_bottle_apply));
+  new_bottle_assistant_.create_requested.connect(new_bottle);
   // Connect the new bottle assistant signal to the mainWindow signal
   new_bottle_assistant_.new_bottle_finished.connect(finished_new_bottle);
   // Forward the manage wine runners request from the assistant
@@ -282,12 +283,10 @@ void MainWindow::set_general_config(const GeneralConfigData& config_data)
   recent_section.set_visible(config_data.remember_recent_apps);
   if (!config_data.remember_recent_apps)
   {
-    history_session.reset();
+    pending_history.clear();
     history.clear();
     launch_times.clear();
   }
-  else if (!history_session)
-    history_session = std::make_shared<int>(0);
 }
 
 /**
@@ -406,6 +405,11 @@ void MainWindow::on_new_bottle_created()
   new_bottle_assistant_.bottle_created();
 }
 
+void MainWindow::on_new_bottle_failed(const Glib::ustring& reason)
+{
+  new_bottle_assistant_.creation_failed(reason);
+}
+
 /**
  * \brief Signal when the Run Program... button is clicked in top toolbar/menu
  */
@@ -485,7 +489,7 @@ void MainWindow::on_refresh_app_list_button_clicked()
   {
     // Refresh the current app list
     const auto* current_bottle = dynamic_cast<BottleItem*>(selected_row);
-    set_application_list(current_bottle->wine_location(), current_bottle->app_list(), current_bottle->bit());
+    set_application_list(*current_bottle);
   }
 }
 
@@ -527,16 +531,9 @@ void MainWindow::on_check_version()
   check_version_update(true); // Also show message when versions matches
 }
 
-/**
- * \brief Not implemented feature
- */
 void MainWindow::on_exec_failure()
 {
-  Gtk::MessageDialog dialog(*this, "\nExecuting the selected Windows application on Wine went wrong.\n", false, Gtk::MessageType::INFO,
-                            Gtk::ButtonsType::OK);
-  dialog.set_title("An error has occurred during Wine application execution!");
-  dialog.set_modal(false);
-  dialog.present();
+  show_error_message("Wine could not start the selected Windows application.");
 }
 
 /************************
@@ -554,7 +551,7 @@ void MainWindow::on_bottle_row_clicked(Gtk::ListBoxRow* row)
   {
     center_scroll.get_vadjustment()->set_value(0);
     set_detailed_info(*current_bottle);
-    set_application_list(current_bottle->wine_location(), current_bottle->app_list(), current_bottle->bit());
+    set_application_list(*current_bottle);
     app_list_search_entry.set_visible(false);
   }
   else
@@ -601,36 +598,25 @@ void MainWindow::on_create_shortcut_button_clicked()
 
   if (!check_runner(RunnerAction::Shortcut))
     return;
-  auto applications = get_all_applications();
-  if (applications.empty())
+  auto shortcuts = get_all_applications();
+  if (shortcuts.empty())
   {
     show_warning_message("There are no applications to create a shortcut for.");
     return;
   }
-  prepare_create_shortcut.emit(applications);
+  prepare_create_shortcut.emit(shortcuts);
   show_create_shortcut_window.emit();
 }
 
 /**
- * \brief Gather all applications currently shown in the app list (name, description, command).
- * \return Vector of (name, description, command) tuples
+ * \brief Preserve custom application IDs when exporting shortcuts from the list.
  */
-std::vector<ShortcutAppData> MainWindow::get_all_applications() const
+std::vector<ApplicationData> MainWindow::get_all_applications() const
 {
-  std::vector<ShortcutAppData> applications;
-  for (const auto& item : entries)
-    applications.emplace_back(item.data.name, item.data.description, item.data.command);
-  return applications;
-}
-
-/**
- * \brief Signal when the new assistant/wizard is finished and applied
- * Retrieve the results from the assistant and send it to the manager (via the dispatcher)
- */
-void MainWindow::on_new_bottle_apply()
-{
-  // Emit new bottle signal with the assistant results (see dispatcher)
-  new_bottle.emit(new_bottle_assistant_.get_result());
+  std::vector<ApplicationData> shortcuts;
+  shortcuts.reserve(entries.size());
+  std::ranges::transform(entries, std::back_inserter(shortcuts), &Entry::data);
+  return shortcuts;
 }
 
 /**
@@ -666,19 +652,11 @@ void MainWindow::on_new_version_available()
 {
   this->cleanup_check_version_thread();
 
-  // Show dialog
-  {
-    std::lock_guard<std::mutex> lock(new_version_mutex_);
-    string message = "<b>New WineGUI release is out.</b> Please, <i>update</i> WineGUI to the latest release.\n"
-                     "You are using: v" +
-                     std::string(PROJECT_VER) + ". Latest version: v" + new_version_ + ".";
-    Gtk::MessageDialog dialog(*this, message, true, Gtk::MessageType::WARNING, Gtk::ButtonsType::OK);
-    dialog.set_secondary_text("<big><a href=\"https://gitlab.melroy.org/melroy/winegui/-/releases\">Download the latest release now!</a></big>",
-                              true);
-    dialog.set_title("New WineGUI Release!");
-    dialog.set_modal(true);
-    dialog.present();
-  }
+  std::lock_guard<std::mutex> lock(new_version_mutex_);
+  const auto message = Glib::ustring::compose("<b>WineGUI %1 is available.</b>\nYou are using version %2.\n\n"
+                                              "<a href=\"https://gitlab.melroy.org/melroy/winegui/-/releases\">Download the latest release</a>",
+                                              Glib::Markup::escape_text(new_version_), Glib::Markup::escape_text(PROJECT_VER));
+  show_info_message(message, true);
 }
 
 /**
@@ -696,7 +674,12 @@ bool MainWindow::on_delete_window()
     if (main_paned.get_position() > 0)
       window_settings->set_int("position-divider-paned", main_paned.get_position());
     if (!compact && container_paned.get_position() > 0)
+    {
+      docked_applications_width = container_paned.get_width() - center.get_width();
       window_settings->set_int("position-divider-container-paned", container_paned.get_position());
+    }
+    if (has_applications_width_setting && docked_applications_width > 0)
+      window_settings->set_int("applications-width", docked_applications_width);
   }
   return false;
 }
@@ -780,9 +763,10 @@ void MainWindow::set_detailed_info(const BottleItem& bottle)
       wine_bin_path_text = bottle.wine_bin_path();
     }
   }
-  wine_bin_path_label.set_text(wine_bin_path_text);
-  wine_bin_path_label.set_tooltip_text(Helper::get_runner_entrypoint_description(bottle.use_wine64(), bottle.wine_bin_path()));
-  debug_log_level_label.set_text(bottle.is_debug_logging() ? debug_log_level_str : "Disabled");
+  const bool configured = bottle.config_error.empty();
+  wine_bin_path_label.set_text(configured ? wine_bin_path_text : "Unknown");
+  wine_bin_path_label.set_tooltip_text(configured ? Helper::get_runner_entrypoint_description(bottle.use_wine64(), bottle.wine_bin_path()) : "");
+  debug_log_level_label.set_text(!configured ? "Unknown" : bottle.is_debug_logging() ? debug_log_level_str : "Disabled");
   wine_last_changed_label.set_text(bottle.wine_last_changed());
   // Audio
   audio_driver_label.set_text(BottleTypes::to_string(bottle.audio_driver()));
@@ -796,20 +780,23 @@ void MainWindow::set_detailed_info(const BottleItem& bottle)
 
 /**
  * \brief Set application list
- * \param prefix_path Wine bottle prefix
- * \param app_List Custom application list for this bottle
+ * \param machine Selected machine
  */
-void MainWindow::set_application_list(const string& prefix_path, const std::map<int, ApplicationData>& app_list, BottleTypes::Bit bit)
+void MainWindow::set_application_list(const BottleItem& machine)
 {
-  // First clear list + clear search entry
   reset_application_list();
-
-  load_library(prefix_path);
-  if (std::ranges::any_of(app_list, [](const auto& pair) { return pair.second.id.empty(); }))
+  const auto& prefix_path = machine.wine_location().raw();
+  const auto& app_list = machine.app_list();
+  const auto bit = machine.bit();
+  load_launch_history(machine.library.machine_id);
+  if (!machine.config_error.empty())
   {
-    show_warning_message("Unable to save shortcut IDs. Check write access to winegui.ini and refresh the machine.");
-    library_path.clear();
+    groups.append(*Gtk::make_managed<Gtk::Label>("Configuration unavailable"));
+    return;
   }
+  if (std::ranges::any_of(app_list, [](const auto& pair) { return pair.second.id.empty(); }))
+    show_warning_message("Unable to save shortcut IDs. Check write access to winegui.ini and refresh the machine.");
+
   // First add the custom application items
   for (const auto& [_, app_data] : app_list)
   {
@@ -990,8 +977,8 @@ void MainWindow::set_application_list(const string& prefix_path, const std::map<
   add_application("Uninstaller", "Remove programs", "uninstaller", "uninstaller");
   add_application("Control Panel", "Wine control panel", "control", "winecontrol");
   add_application("WineMine", "Wine Minesweeper single-player game", "winemine", "minesweeper");
-  add_application("Winetricks", "Wine helper script to download and install various libraries", Helper::get_winetricks_location() + " --gui -q",
-                  "winetricks");
+  // The background download may still be running. Resolve the executable at launch or export.
+  add_application("Winetricks", "Wine helper script to download and install various libraries", "winetricks --gui -q", "winetricks");
   add_application("Notepad", "Text editor", "notepad", "notepad");
   add_application("File Manager", "Wine File manager", "winefile", "winefile");
   add_application("Internet Explorer", "Wine Internet Explorer", "iexplore", "internet_explorer");
@@ -1013,10 +1000,8 @@ void MainWindow::set_application_list(const string& prefix_path, const std::map<
     entries[i].key = "tool:" + entries[i].key;
   }
   auto stale = [this](const string& key) { return key.starts_with("custom:") && std::ranges::find(entries, key, &Entry::key) == entries.end(); };
-  auto removed = std::erase_if(history, stale);
-  removed += std::erase_if(favourites, stale);
-  if (removed && !library_path.empty())
-    save_library();
+  if (std::erase_if(history, stale))
+    save_launch_history();
   render_apps();
   render_recent();
 }
@@ -1174,16 +1159,24 @@ void MainWindow::load_stored_window_settings()
     int position_divider_paned = window_settings->get_int("position-divider-paned");
     Glib::VariantBase stored;
     main_paned.set_position(window_settings->get_user_value("position-divider-paned", stored) ? position_divider_paned : 210);
-    if (window_settings->get_user_value("position-divider-container-paned", stored))
-      container_paned.set_position(window_settings->get_int("position-divider-container-paned"));
-    else if (!compact)
-      container_paned.set_position(std::max(400, width - 455));
+    // Older installations stored only the absolute divider position. It is
+    // meaningful only if the saved window was wide enough to show both panes.
+    has_applications_width_setting = schema_source->has_key("applications-width");
+    if (has_applications_width_setting && window_settings->get_user_value("applications-width", stored))
+      docked_applications_width = window_settings->get_int("applications-width");
+    if (!compact)
+    {
+      if (docked_applications_width <= 0 && window_settings->get_user_value("position-divider-container-paned", stored))
+        container_paned.set_position(window_settings->get_int("position-divider-container-paned"));
+      else
+        restore_applications_width(width);
+    }
   }
   else
   {
     std::cerr << "Error: Gsettings schema file could not be found." << std::endl;
     // Fallback values
     main_paned.set_position(210);
-    container_paned.set_position(665);
+    container_paned.set_position(1120 - 210 - 1 - default_applications_width);
   }
 }

@@ -19,19 +19,23 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "bottle_edit_window.h"
+#include "bottle_config_file.h"
 #include "bottle_item.h"
 #include "helper.h"
+#include "machine_form.h"
+#include "window_keys.h"
 #include "wine_defaults.h"
 #include "wine_runner_manager.h"
+#include <optional>
+#include <string_view>
 
 /**
  * \brief Constructor
  * \param parent Reference to parent GTK Window
  */
 BottleEditWindow::BottleEditWindow(Gtk::Window& parent)
-    : vbox(Gtk::Orientation::VERTICAL, 4),
-      hbox_buttons(Gtk::Orientation::HORIZONTAL, 4),
-      header_edit_label("Edit Machine"),
+    : vbox(Gtk::Orientation::VERTICAL, 12),
+      hbox_buttons(Gtk::Orientation::HORIZONTAL, 8),
       name_label("Name: "),
       folder_name_label("Folder Name: "),
       wine_runner_label("Wine Runner: "),
@@ -45,9 +49,9 @@ BottleEditWindow::BottleEditWindow(Gtk::Window& parent)
       hud_label("Performance Overlay:"),
       virtual_desktop_check("Enable Virtual Desktop Window"),
       enable_logging_check("Enable debug logging"),
-      use_wine64_check("Prefer the wine64 binary instead of wine (advanced)"),
+      use_wine64_check("Prefer the wine64 binary instead of wine"),
       cpu_core_limit_label("CPU Core Limit:"),
-      cpu_core_limit_check("Limit CPU usage"),
+      cpu_core_limit_check("Limit CPU cores"),
       hbox_cpu_core_limit(Gtk::Orientation::HORIZONTAL, 8),
       hbox_hud_checks(Gtk::Orientation::HORIZONTAL, 12),
       dxvk_hud_check("DXVK HUD"),
@@ -63,22 +67,26 @@ BottleEditWindow::BottleEditWindow(Gtk::Window& parent)
       active_bottle_(nullptr)
 {
   set_transient_for(parent);
-  set_default_size(540, 540);
+  set_default_size(600, 540);
   set_modal(true);
-
-  edit_grid.set_margin_top(5);
-  edit_grid.set_margin_end(5);
-  edit_grid.set_margin_bottom(6);
-  edit_grid.set_margin_start(6);
-  edit_grid.set_column_spacing(6);
-  edit_grid.set_row_spacing(8);
+  WindowKeys::close_on_escape(*this);
 
   create_layout();
 
   // Signals
   wine_bin_path_button.signal_clicked().connect(sigc::mem_fun(*this, &BottleEditWindow::on_select_wine_bin_path));
-  configure_environment_variables_button.signal_clicked().connect(configure_environment_variables);
-  delete_button.signal_clicked().connect(sigc::bind(remove_bottle, this));
+  configure_environment_variables_button.signal_clicked().connect(
+      [this]()
+      {
+        if (check_target())
+          configure_environment_variables.emit();
+      });
+  delete_button.signal_clicked().connect(
+      [this]()
+      {
+        if (check_target())
+          remove_bottle.emit(this);
+      });
   manage_runners_button.signal_clicked().connect(sigc::bind(manage_runners, this));
   wine_runner_combobox.signal_changed().connect(sigc::mem_fun(*this, &BottleEditWindow::on_wine_runner_changed));
   virtual_desktop_check.signal_toggled().connect(sigc::mem_fun(*this, &BottleEditWindow::on_virtual_desktop_toggle));
@@ -105,15 +113,14 @@ BottleEditWindow::~BottleEditWindow()
 
 void BottleEditWindow::create_layout()
 {
-  Pango::FontDescription fd_label;
-  fd_label.set_size(12 * PANGO_SCALE);
-  fd_label.set_weight(Pango::Weight::BOLD);
-  auto font_label = Pango::Attribute::create_attr_font_desc(fd_label);
-  Pango::AttrList attr_list_header_label;
-  attr_list_header_label.insert(font_label);
-  header_edit_label.set_attributes(attr_list_header_label);
-  header_edit_label.set_margin_top(5);
-  header_edit_label.set_margin_bottom(5);
+  vbox.set_margin(12);
+  tabs.set_vexpand(true);
+  for (auto* grid : {&general_grid, &performance_grid, &advanced_grid})
+  {
+    grid->set_margin(12);
+    grid->set_column_spacing(12);
+    grid->set_row_spacing(8);
+  }
 
   name_label.set_halign(Gtk::Align::END);
   folder_name_label.set_halign(Gtk::Align::END);
@@ -126,7 +133,8 @@ void BottleEditWindow::create_layout()
   environment_variables_label.set_halign(Gtk::Align::END);
   hud_label.set_halign(Gtk::Align::END);
   cpu_core_limit_label.set_halign(Gtk::Align::END);
-  description_label.set_halign(Gtk::Align::START);
+  description_label.set_halign(Gtk::Align::END);
+  description_label.set_valign(Gtk::Align::START);
   name_label.set_tooltip_text("Change the machine name");
   folder_name_label.set_tooltip_text("Change the machine folder; WineGUI-managed shortcuts will be refreshed automatically");
   wine_runner_label.set_tooltip_text("Select the Wine build used by this machine (system Wine, a downloaded Wine runner or a custom path)");
@@ -154,14 +162,13 @@ void BottleEditWindow::create_layout()
     audio_driver_combobox.append(std::to_string(i), BottleTypes::to_string(BottleTypes::AudioDriver(i)));
   }
   virtual_desktop_check.set_active(false);
-  virtual_desktop_resolution_entry.set_text("1024x768");
   enable_logging_check.set_active(false);
 
   log_level_combobox.append("0", "Off");
   log_level_combobox.append("1", "Error + Fixme (Default)");
   log_level_combobox.append("2", "Only Errors (Could improve performance)");
   log_level_combobox.append("3", "Also log warnings (recommended for debugging)");
-  log_level_combobox.append("4", "Log Frames per second)");
+  log_level_combobox.append("4", BottleTypes::debug_log_level_to_string(4));
   log_level_combobox.append("5", "Disable D3D/GL messages (could improve performance)");
   log_level_combobox.append("6", "Relay + Heap");
   log_level_combobox.append("7", "Relay + Message box");
@@ -171,13 +178,14 @@ void BottleEditWindow::create_layout()
   name_entry.set_hexpand(true);
   folder_name_entry.set_hexpand(true);
   wine_bin_path_entry.set_hexpand(true);
+  MachineForm::configure_runner(wine_runner_combobox);
   wine_runner_combobox.set_hexpand(true);
   manage_runners_button.set_tooltip_text("Download & manage Wine runners");
   windows_version_combobox.set_hexpand(true);
   audio_driver_combobox.set_hexpand(true);
   log_level_combobox.set_hexpand(true);
   description_text_view.set_hexpand(true);
-  virtual_desktop_check.set_tooltip_text("Enable emulate virtual desktop resolution");
+  virtual_desktop_check.set_tooltip_text("Run applications inside a virtual desktop");
   enable_logging_check.set_tooltip_text("Enable output logging to disk");
   use_wine64_check.set_tooltip_text("Advanced: prefer the wine64 binary over the regular wine binary when it is available.\n"
                                     "Leave this off unless you know you need it. The wine64 binary can only run 64-bit "
@@ -200,53 +208,52 @@ void BottleEditWindow::create_layout()
   hbox_cpu_core_limit.append(cpu_core_limit_spin);
   folder_name_entry.set_tooltip_text("WineGUI-managed shortcuts will be refreshed after the folder is renamed.");
 
+  MachineForm::configure_description(description_text_view);
+  description_scrolled_window.set_has_frame(true);
   description_scrolled_window.set_child(description_text_view);
   description_scrolled_window.set_hexpand(true);
   description_scrolled_window.set_vexpand(true);
 
   int row = 0;
-  edit_grid.attach(name_label, 0, row);
-  edit_grid.attach(name_entry, 1, row++, 2);
-  edit_grid.attach(folder_name_label, 0, row);
-  edit_grid.attach(folder_name_entry, 1, row++, 2);
-  edit_grid.attach(wine_runner_label, 0, row);
-  edit_grid.attach(wine_runner_combobox, 1, row);
-  edit_grid.attach(manage_runners_button, 2, row++);
-  edit_grid.attach(wine_bin_path_label, 0, row);
-  edit_grid.attach(wine_bin_path_entry, 1, row);
-  edit_grid.attach(wine_bin_path_button, 2, row++);
-  edit_grid.attach(windows_version_label, 0, row);
-  edit_grid.attach(windows_version_combobox, 1, row++, 2);
-  edit_grid.attach(audio_driver_label, 0, row);
-  edit_grid.attach(audio_driver_combobox, 1, row++, 2);
-  edit_grid.attach(virtual_desktop_check, 0, row++, 3);
-  edit_grid.attach(virtual_desktop_resolution_label, 0, row);
-  edit_grid.attach(virtual_desktop_resolution_entry, 1, row++, 2);
-  edit_grid.attach(enable_logging_check, 0, row++, 3);
-  edit_grid.attach(log_level_label, 0, row);
-  edit_grid.attach(log_level_combobox, 1, row++, 2);
-  edit_grid.attach(environment_variables_label, 0, row);
-  edit_grid.attach(configure_environment_variables_button, 1, row++, 2);
+  general_grid.attach(name_label, 0, row);
+  general_grid.attach(name_entry, 1, row++, 2);
+  general_grid.attach(folder_name_label, 0, row);
+  general_grid.attach(folder_name_entry, 1, row++, 2);
+  general_grid.attach(wine_runner_label, 0, row);
+  general_grid.attach(wine_runner_combobox, 1, row);
+  general_grid.attach(manage_runners_button, 2, row++);
+  general_grid.attach(wine_bin_path_label, 0, row);
+  general_grid.attach(wine_bin_path_entry, 1, row);
+  general_grid.attach(wine_bin_path_button, 2, row++);
+  general_grid.attach(windows_version_label, 0, row);
+  general_grid.attach(windows_version_combobox, 1, row++, 2);
+  general_grid.attach(audio_driver_label, 0, row);
+  general_grid.attach(audio_driver_combobox, 1, row++, 2);
+  general_grid.attach(virtual_desktop_check, 1, row++, 2);
+  general_grid.attach(virtual_desktop_resolution_label, 0, row);
+  general_grid.attach(virtual_desktop_resolution_entry, 1, row++, 2);
+  general_grid.attach(description_label, 0, row);
+  general_grid.attach(description_scrolled_window, 1, row, 2);
+
   hbox_hud_checks.append(dxvk_hud_check);
   hbox_hud_checks.append(gallium_hud_check);
   hbox_hud_checks.append(mangohud_check);
-  edit_grid.attach(hud_label, 0, row);
-  edit_grid.attach(hbox_hud_checks, 1, row++, 2);
-  edit_grid.attach(cpu_core_limit_label, 0, row);
-  edit_grid.attach(hbox_cpu_core_limit, 1, row++, 2);
-  // Advanced option: most users should keep the plain wine binary (it supports both 32-bit and 64-bit
-  // applications). Switching to wine64 disables 32-bit application support. Placed above the description
-  // (last of the settings), so it doesn't get orphaned below the expanding description text area.
-  edit_grid.attach(use_wine64_check, 0, row++, 3);
-  edit_grid.attach(*Gtk::manage(new Gtk::Separator(Gtk::Orientation::HORIZONTAL)), 0, row++, 3);
-  edit_grid.attach(description_label, 0, row++, 3);
-  edit_grid.attach(description_scrolled_window, 0, row++, 3);
-  edit_grid.set_hexpand(true);
-  edit_grid.set_vexpand(true);
-  edit_grid.set_halign(Gtk::Align::FILL);
-  edit_grid.set_margin_end(5);
+  performance_grid.attach(hud_label, 0, 0);
+  performance_grid.attach(hbox_hud_checks, 1, 0);
+  performance_grid.attach(cpu_core_limit_label, 0, 1);
+  performance_grid.attach(hbox_cpu_core_limit, 1, 1);
 
-  hbox_buttons.set_margin(6);
+  advanced_grid.attach(enable_logging_check, 1, 0);
+  advanced_grid.attach(log_level_label, 0, 1);
+  advanced_grid.attach(log_level_combobox, 1, 1);
+  advanced_grid.attach(environment_variables_label, 0, 2);
+  advanced_grid.attach(configure_environment_variables_button, 1, 2);
+  advanced_grid.attach(use_wine64_check, 1, 3);
+
+  tabs.append_page(general_grid, "General");
+  tabs.append_page(performance_grid, "Performance");
+  tabs.append_page(advanced_grid, "Advanced");
+
   delete_button.set_halign(Gtk::Align::START);
   delete_button.set_hexpand(true);
   save_button.set_halign(Gtk::Align::END);
@@ -255,16 +262,19 @@ void BottleEditWindow::create_layout()
   hbox_buttons.append(save_button);
   hbox_buttons.append(cancel_button);
 
-  vbox.append(header_edit_label);
-  vbox.append(edit_grid);
+  target_notice_.set_wrap(true);
+  target_notice_.set_xalign(0);
+  target_notice_.add_css_class("error");
+  target_notice_.set_visible(false);
+  vbox.append(target_notice_);
+  vbox.append(tabs);
   vbox.append(hbox_buttons);
   set_child(vbox);
 
   // Fill the wine runner combobox (with at least: System Wine & Custom path)
   refresh_wine_runner_list();
 
-  // Gray-out custom wine binary path, virtual desktop & log level by default
-  custom_wine_bin_path_sensitive(false);
+  on_wine_runner_changed();
   virtual_desktop_resolution_sensitive(false);
   log_level_sensitive(false);
   cpu_core_limit_sensitive(false);
@@ -276,12 +286,18 @@ void BottleEditWindow::create_layout()
  */
 void BottleEditWindow::show()
 {
+  if (get_visible())
+  {
+    present();
+    return;
+  }
   if (active_bottle_ != nullptr)
   {
+    edit_target_ = active_bottle_->identity();
+    saving_ = false;
+    update_target_actions();
     set_title("Edit Machine - " +
               ((!active_bottle_->name().empty()) ? active_bottle_->name() : active_bottle_->folder_name())); // Fallback to folder name
-    // Enable save button (again)
-    save_button.set_sensitive(true);
 
     // Set name
     name_entry.set_text(active_bottle_->name());
@@ -332,15 +348,9 @@ void BottleEditWindow::show()
     windows_version_combobox.set_active_text(BottleTypes::to_string(active_bottle_->windows()) + " (" +
                                              BottleTypes::to_string(active_bottle_->bit()) + ")");
     audio_driver_combobox.set_active_id(std::to_string((int)active_bottle_->audio_driver()));
-    if (!active_bottle_->virtual_desktop().empty())
-    {
-      virtual_desktop_resolution_entry.set_text(active_bottle_->virtual_desktop());
-      virtual_desktop_check.set_active(true);
-    }
-    else
-    {
-      virtual_desktop_check.set_active(false);
-    }
+    const auto& resolution = active_bottle_->virtual_desktop();
+    virtual_desktop_resolution_entry.set_text(resolution.empty() ? MachineForm::default_resolution : resolution);
+    virtual_desktop_check.set_active(!resolution.empty());
 
     enable_logging_check.set_active(active_bottle_->is_debug_logging());
     log_level_combobox.set_active_id(std::to_string((int)active_bottle_->debug_log_level()));
@@ -357,27 +367,37 @@ void BottleEditWindow::show()
     cpu_core_limit_spin.set_range(1, std::max({1, available_cpu_count, saved_cpu_core_limit}));
     cpu_core_limit_spin.set_value(saved_cpu_core_limit > 0 ? saved_cpu_core_limit : std::max(1, available_cpu_count));
     cpu_core_limit_check.set_active(saved_cpu_core_limit > 0);
-    // Reflect the current HUD environment variables in the checkboxes
-    bool has_dxvk_hud = false, has_gallium_hud = false, has_mangohud = false;
-    for (const auto& [key, value] : active_bottle_->env_vars())
-    {
-      if (key == "DXVK_HUD")
-        has_dxvk_hud = true;
-      else if (key == "GALLIUM_HUD")
-        has_gallium_hud = true;
-      else if (key == "MANGOHUD")
-        has_mangohud = true;
-    }
-    dxvk_hud_check.set_active(has_dxvk_hud);
-    gallium_hud_check.set_active(has_gallium_hud);
-    mangohud_check.set_active(has_mangohud);
+    sync_hud_controls(active_bottle_->env_vars(), false);
   }
   else
-  {
-    set_title("Edit Machine (Unknown machine)");
-  }
-  // Call parent present
+    return;
+  tabs.set_current_page(0);
+  name_entry.grab_focus();
   present();
+}
+
+void BottleEditWindow::sync_hud_controls(const std::vector<std::pair<std::string, std::string>>& variables, bool changed_only)
+{
+  if (!active_bottle_)
+    return;
+
+  // A nested Environment Variables save should leave unrelated unsaved toggles alone.
+  auto value_of = [](const auto& vars, std::string_view key) -> std::optional<std::string_view>
+  {
+    for (const auto& [name, value] : vars)
+      if (name == key)
+        return value;
+    return std::nullopt;
+  };
+  auto sync = [&](Gtk::CheckButton& check, std::string_view key)
+  {
+    const auto saved = value_of(variables, key);
+    if (!changed_only || saved != value_of(active_bottle_->env_vars(), key))
+      check.set_active(saved.has_value());
+  };
+  sync(dxvk_hud_check, "DXVK_HUD");
+  sync(gallium_hud_check, "GALLIUM_HUD");
+  sync(mangohud_check, "MANGOHUD");
 }
 
 /**
@@ -387,6 +407,27 @@ void BottleEditWindow::show()
 void BottleEditWindow::set_active_bottle(BottleItem* bottle)
 {
   active_bottle_ = bottle;
+  if (get_visible())
+    update_target_actions();
+}
+
+void BottleEditWindow::update_target_actions()
+{
+  const bool available = active_bottle_ && !edit_target_.machine_id.empty() && active_bottle_->identity() == edit_target_;
+  target_notice_.set_visible(!available);
+  save_button.set_sensitive(available && !saving_);
+  delete_button.set_sensitive(available && !saving_);
+  configure_environment_variables_button.set_sensitive(available && !saving_);
+}
+
+bool BottleEditWindow::check_target()
+{
+  if (saving_)
+    return false;
+  if (active_bottle_ && active_bottle_->identity() == edit_target_ && BottleConfigFile::matches_machine(edit_target_))
+    return true;
+  error_dialog_.show_message("The original machine is no longer available. Refresh and reopen Edit Machine.");
+  return false;
 }
 
 /**
@@ -394,7 +435,7 @@ void BottleEditWindow::set_active_bottle(BottleItem* bottle)
  */
 void BottleEditWindow::reset_active_bottle()
 {
-  active_bottle_ = nullptr;
+  set_active_bottle(nullptr);
 }
 
 /**
@@ -446,15 +487,11 @@ void BottleEditWindow::on_bottle_updated()
   set_visible(false); // Hide the edit Window
 }
 
-/**
- * \brief Enable/disable the custom Wine binary path fields.
- * \param sensitive Set true to enable, false for disable
- */
-void BottleEditWindow::custom_wine_bin_path_sensitive(bool sensitive)
+void BottleEditWindow::set_custom_path_visible(bool visible)
 {
-  wine_bin_path_label.set_sensitive(sensitive);
-  wine_bin_path_entry.set_sensitive(sensitive);
-  wine_bin_path_button.set_sensitive(sensitive);
+  wine_bin_path_label.set_visible(visible);
+  wine_bin_path_entry.set_visible(visible);
+  wine_bin_path_button.set_visible(visible);
 }
 
 /**
@@ -507,11 +544,11 @@ void BottleEditWindow::on_cpu_core_limit_toggle()
 
 /**
  * \brief Signal handler when the Wine runner selection changed.
- * The 'Wine Binary Path' text and button widgets are only enabled for the 'Custom path...' option.
+ * The 'Wine Binary Path' text and button widgets are only visible for the 'Custom path...' option.
  */
 void BottleEditWindow::on_wine_runner_changed()
 {
-  custom_wine_bin_path_sensitive(wine_runner_combobox.get_active_id() == "custom");
+  set_custom_path_visible(wine_runner_combobox.get_active_id() == "custom");
 }
 
 /**
@@ -562,47 +599,50 @@ void BottleEditWindow::on_cancel_button_clicked()
  */
 void BottleEditWindow::on_save_button_clicked()
 {
-  const Glib::ustring selected_runner = wine_runner_combobox.get_active_id();
-  const Glib::ustring selected_wine_path = selected_runner == "custom" ? wine_bin_path_entry.get_text() : selected_runner;
-  if (active_bottle_ != nullptr && active_bottle_->bit() == BottleTypes::Bit::win32 && selected_runner != "system" &&
-      Helper::is_geproton_runner(selected_wine_path))
+  if (!active_bottle_ || !check_target())
+    return;
+  const auto runner = wine_runner_combobox.get_active_id();
+  Glib::ustring wine_path;
+  if (runner == "custom")
   {
-    Gtk::MessageDialog dialog(*this, "GE-Proton supports only 64-bit WineGUI bottles. Select system Wine or a regular Wine runner instead.", false,
-                              Gtk::MessageType::ERROR, Gtk::ButtonsType::OK);
-    dialog.set_title("Unsupported Wine runner");
-    dialog.set_modal(true);
-    dialog.present();
+    wine_path = wine_bin_path_entry.get_text();
+    if (wine_path.find_first_not_of(" \t\n\r") == Glib::ustring::npos)
+    {
+      tabs.set_current_page(0);
+      wine_bin_path_entry.grab_focus();
+      error_dialog_.show_message("Choose the folder containing the Wine binary or select System Wine.");
+      return;
+    }
+  }
+  else if (runner != "system")
+  {
+    wine_path = runner;
+  }
+
+  if (active_bottle_->bit() == BottleTypes::Bit::win32 && !wine_path.empty() && Helper::is_geproton_runner(wine_path))
+  {
+    tabs.set_current_page(0);
+    wine_runner_combobox.grab_focus();
+    error_dialog_.show_message("GE-Proton requires a 64-bit machine. Select System Wine or a runner that supports 32-bit machines.");
     return;
   }
 
   // First disable save button (avoid multiple presses)
-  save_button.set_sensitive(false);
+  saving_ = true;
+  update_target_actions();
 
   std::string::size_type sz;
 
   UpdateBottleStruct update_bottle_struct;
-  update_bottle_struct.prefix_path = active_bottle_->wine_location();
+  update_bottle_struct.target = edit_target_;
   update_bottle_struct.windows_version = WineDefaults::WindowsOs; // Fallback
   update_bottle_struct.audio = WineDefaults::AudioDriver;         // Fallback
   update_bottle_struct.virtual_desktop_resolution = "";           // Empty string default (= disabled windowed mode)
-  update_bottle_struct.wine_bin_path = "";                        // Empty string default (= use system wine path)
-  update_bottle_struct.debug_log_level = 1;                       // // 1 = Default wine debug logging
+  update_bottle_struct.wine_bin_path = wine_path;
+  update_bottle_struct.debug_log_level = 1; // Default Wine debug level
 
   update_bottle_struct.name = name_entry.get_text();
   update_bottle_struct.folder_name = folder_name_entry.get_text();
-  const Glib::ustring runner_id = wine_runner_combobox.get_active_id();
-  if (runner_id == "custom")
-  {
-    // Custom Wine binary path (whatever the user entered)
-    update_bottle_struct.wine_bin_path = wine_bin_path_entry.get_text();
-  }
-  else if (runner_id != "system" && !runner_id.empty())
-  {
-    // An installed Wine runner is selected, its ID is the wine binary directory
-    update_bottle_struct.wine_bin_path = runner_id;
-  }
-  // Otherwise: system Wine (keep the default empty string)
-
   update_bottle_struct.description = description_text_view.get_buffer()->get_text();
   bool is_desktop_enabled = virtual_desktop_check.get_active();
   if (is_desktop_enabled)
@@ -662,7 +702,6 @@ void BottleEditWindow::on_save_button_clicked()
   // Ignore the catches
 
   const bool prefix_mutation_requested =
-      active_bottle_ != nullptr &&
       (active_bottle_->windows() != update_bottle_struct.windows_version ||
        active_bottle_->virtual_desktop() != update_bottle_struct.virtual_desktop_resolution ||
        active_bottle_->audio_driver() != update_bottle_struct.audio || active_bottle_->folder_name() != update_bottle_struct.folder_name);

@@ -64,7 +64,7 @@ public:
   sigc::signal<void(const string&)> remove_shortcut;
   sigc::signal<void()> show_add_app_window;                                 /*!< show add application window signal */
   sigc::signal<void(const Glib::ustring&)> show_remove_app_window;          /*!< show remove application window signal */
-  sigc::signal<void(std::vector<ShortcutAppData>)> prepare_create_shortcut; /*!< provide the create shortcut window with the full app list */
+  sigc::signal<void(std::vector<ApplicationData>)> prepare_create_shortcut; /*!< provide the create shortcut window with the full app list */
   sigc::signal<void(const ApplicationData&, bool)> export_shortcut;
   sigc::signal<void()> show_create_shortcut_window;         /*!< show create shortcut window signal */
   sigc::signal<void(const NewBottleStruct&)> new_bottle;    /*!< Create new Wine Bottle Signal */
@@ -98,6 +98,7 @@ public:
   // Signal handlers
   virtual void on_new_bottle_button_clicked();
   virtual void on_new_bottle_created();
+  void on_new_bottle_failed(const Glib::ustring& reason);
   virtual void on_run_button_clicked();
   virtual void on_create_shortcut_button_clicked();
   virtual void on_refresh_app_list_button_clicked();
@@ -116,7 +117,7 @@ protected:
   bool on_delete_window();
 
   // Member functions
-  std::vector<ShortcutAppData> get_all_applications() const;
+  std::vector<ApplicationData> get_all_applications() const;
 
   // Child widgets
   Gtk::Paned main_paned;                       /*!< The main paned panel */
@@ -140,7 +141,7 @@ protected:
   ToolbarButtonContent drawer_content{"Applications", "view-list-symbolic"};
   Gtk::Popover drawer_panel;
   Gtk::SearchEntry machine_search, app_list_search_entry;
-  MachineStatus state{MachineStatus::Placement::Header};
+  MachineStatus machine_status{MachineStatus::Placement::Header};
   Gtk::Label machine_count, totals, running_total, subtitle, problem, architecture, dxvk, vkd3d, usage, prefix_size;
   Gtk::Label empty{"Select a machine or use + to create one"};
   Gtk::Image logo;
@@ -153,7 +154,10 @@ protected:
   std::future<std::pair<string, string>> measurement;
   std::shared_ptr<std::atomic_bool> cancelled;
   bool compact = false;
+  // Include the draggable separator when saving and restoring the Applications width.
+  static constexpr int default_applications_width = 250;
   int docked_applications_width = 0;
+  bool has_applications_width_setting = false;
   string measured_path;
   struct Entry
   {
@@ -162,15 +166,21 @@ protected:
     string group, key;
   };
   std::vector<Entry> entries;
-  std::set<string> favourites, collapsed;
+  std::set<string> collapsed;
   std::vector<string> history;
-  string library_path;
-  void load_library(const string& prefix);
-  void save_library();
-  std::map<string, int64_t> launch_times;
-  std::shared_ptr<int> history_session; // Invalidated on opt-out, including for launches still being prepared.
-
-  void record_launch(const string& path, const string& key);
+  string history_path;
+  void load_launch_history(const string& machine_id);
+  void save_launch_history();
+  std::map<string, double> launch_times; // Unix seconds, with subsecond precision for concurrent launches.
+  struct PendingLaunch
+  {
+    string path, key;
+    double started = 0;
+  };
+  // The launcher owns the request, including when a tool handles its own errors.
+  std::vector<std::weak_ptr<PendingLaunch>> pending_history;
+  void forget_pending_launches(const string& key = {});
+  void record_launch(const string& path, const string& key, double started);
   void add_app_actions(Gtk::Box& parent, Gtk::MenuButton& opener, const Entry& item, bool is_recent, bool runnable);
   void render_apps();
   void render_recent();
@@ -181,6 +191,7 @@ protected:
   void refresh_snapshot();
   void collect_metrics();
   void update_layout(int width, int height);
+  void restore_applications_width(int width);
   void adapt_dashboard(int width);
   void build_dashboard();
   void build_cards();
@@ -241,11 +252,10 @@ private:
 
   // Signal handlers
   void on_bottle_row_clicked(Gtk::ListBoxRow* row);
-  void on_new_bottle_apply();
 
   // Private methods
   void set_detailed_info(const BottleItem& bottle);
-  void set_application_list(const string& prefix_path, const std::map<int, ApplicationData>& app_List, BottleTypes::Bit bit);
+  void set_application_list(const BottleItem& machine);
   void add_application(const string& name, const string& description, const string& command, const string& icon_name, bool is_icon_full_path = false);
   void cleanup_check_version_thread();
   void check_wine_binary();

@@ -20,6 +20,8 @@
  */
 #pragma once
 
+#include "dialog_window.h"
+
 #include "general_config_struct.h"
 #include <adwaita.h>
 #include <gtkmm.h>
@@ -58,6 +60,8 @@ protected:
   Gtk::Button cancel_button;        /*!< Cancel button */
 
 private:
+  DialogWindow error_dialog_{*this, DialogWindow::DialogType::ERROR};
+
   ColorScheme saved_scheme_ = ColorScheme::System;
   ColorScheme selected_scheme_ = ColorScheme::System;
   Gtk::ToggleButton system_button{"System"};

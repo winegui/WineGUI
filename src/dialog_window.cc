@@ -19,6 +19,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "dialog_window.h"
+#include "window_keys.h"
 
 /**
  * Constructor, creates a dialog window with a title, message, icon and an OK button.
@@ -31,9 +32,8 @@
  */
 DialogWindow::DialogWindow(Gtk::Window& parent, DialogType type, const Glib::ustring& message, bool markup)
     : vbox(Gtk::Orientation::VERTICAL, 12),
-      hbox_icon_and_text(Gtk::Orientation::HORIZONTAL, 18),
-      hbox_buttons(Gtk::Orientation::HORIZONTAL, 6),
-      text_vbox(Gtk::Orientation::VERTICAL, 6),
+      hbox_icon_and_text(Gtk::Orientation::HORIZONTAL, 12),
+      hbox_buttons(Gtk::Orientation::HORIZONTAL, 8),
       ok_button("OK"),
       yes_button("Yes"),
       no_button("No"),
@@ -41,15 +41,21 @@ DialogWindow::DialogWindow(Gtk::Window& parent, DialogType type, const Glib::ust
 {
   set_transient_for(parent);
   set_modal(true);
+  WindowKeys::on_escape(*this,
+                        [this]
+                        {
+                          if (type_ == DialogType::QUESTION)
+                            on_no_button_clicked();
+                          else
+                            on_ok_button_clicked();
+                        });
   set_deletable(true);
-  set_default_size(535, 200);
+  set_default_size(460, -1);
 
   set_message(message, markup);
 
-  vbox.set_margin(6);
-  icon.set_pixel_size(85);
-  icon.set_margin_start(6);
-  icon.set_margin_end(6);
+  vbox.set_margin(16);
+  icon.set_pixel_size(48);
   icon.set_halign(Gtk::Align::CENTER);
   icon.set_valign(Gtk::Align::CENTER);
 
@@ -61,24 +67,11 @@ DialogWindow::DialogWindow(Gtk::Window& parent, DialogType type, const Glib::ust
   message_text.set_hexpand(true);
   message_text.set_vexpand(true);
 
-  text_vbox.append(message_text);
-  text_vbox.set_halign(Gtk::Align::FILL);
-
   hbox_icon_and_text.append(icon);
-  hbox_icon_and_text.append(text_vbox);
-
+  hbox_icon_and_text.append(message_text);
+  hbox_buttons.set_halign(Gtk::Align::END);
   vbox.append(hbox_icon_and_text);
   vbox.append(hbox_buttons);
-
-  ok_button.set_hexpand(true);
-  ok_button.set_halign(Gtk::Align::FILL);
-  ok_button.set_margin(2);
-  yes_button.set_hexpand(true);
-  yes_button.set_halign(Gtk::Align::FILL);
-  yes_button.set_margin(2);
-  no_button.set_hexpand(true);
-  no_button.set_halign(Gtk::Align::FILL);
-  no_button.set_margin(2);
 
   update_title_and_icon_and_button_();
 
@@ -101,6 +94,12 @@ DialogWindow::DialogWindow(Gtk::Window& parent, DialogType type, const Glib::ust
 
 DialogWindow::~DialogWindow()
 {
+}
+
+void DialogWindow::show_message(const Glib::ustring& message)
+{
+  set_message(message);
+  present();
 }
 
 /**
@@ -134,15 +133,15 @@ void DialogWindow::update_title_and_icon_and_button_()
   {
   case DialogType::INFO:
     icon_name = "dialog-information";
-    title = "Information message";
+    title = "Information";
     break;
   case DialogType::WARNING:
     icon_name = "dialog-warning";
-    title = "Warning message";
+    title = "Warning";
     break;
   case DialogType::ERROR:
     icon_name = "dialog-error";
-    title = "Error message";
+    title = "Error";
     break;
   case DialogType::QUESTION:
     icon_name = "dialog-question";
@@ -166,6 +165,7 @@ void DialogWindow::update_title_and_icon_and_button_()
   {
     hbox_buttons.append(yes_button);
     hbox_buttons.append(no_button);
+    signal_show().connect([this] { no_button.grab_focus(); });
   }
 }
 

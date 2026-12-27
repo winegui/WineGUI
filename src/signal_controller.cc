@@ -123,7 +123,7 @@ void SignalController::dispatch_signals()
   main_window_->remove_shortcut.connect(sigc::mem_fun(remove_app_window_, &RemoveAppWindow::select_shortcut));
   main_window_->show_remove_app_window.connect(sigc::mem_fun(remove_app_window_, &RemoveAppWindow::show_filtered));
   main_window_->export_shortcut.connect([this](const ApplicationData& app, bool desktop)
-                                        { create_shortcut_window_.on_create_clicked(app.name, app.description, app.command, desktop); });
+                                        { create_shortcut_window_.on_create_clicked(app, desktop); });
   main_window_->prepare_create_shortcut.connect(sigc::mem_fun(create_shortcut_window_, &CreateShortcutWindow::set_applications));
   main_window_->show_create_shortcut_window.connect(sigc::mem_fun(create_shortcut_window_, &CreateShortcutWindow::show));
 
@@ -167,7 +167,13 @@ void SignalController::dispatch_signals()
   add_app_window_.config_saved.connect(sigc::bind(sigc::mem_fun(manager_, &BottleManager::update_config_and_bottles), "", false));
 
   // Configure environment variables Window
-  configure_env_var_window_.config_saved.connect(sigc::bind(sigc::mem_fun(manager_, &BottleManager::update_config_and_bottles), "", false));
+  configure_env_var_window_.config_saved.connect(
+      [this](const BottleConfigData& config)
+      {
+        // Compare against the current machine before refreshing replaces its row.
+        edit_window_.sync_hud_controls(config.env_vars, true);
+        manager_.update_config_and_bottles("", false);
+      });
 
   // Remove application Window
   remove_app_window_.config_saved.connect(sigc::bind(sigc::mem_fun(manager_, &BottleManager::update_config_and_bottles), "", false));
@@ -288,9 +294,7 @@ void SignalController::on_new_bottle(const NewBottleStruct& new_bottle_struct)
 {
   if (thread_bottle_manager_)
   {
-    main_window_->show_error_message("There is already running a thread. Please wait...");
-    // Always close the wizard (signal as if the bottle was created)
-    bottle_created_dispatcher_.emit();
+    main_window_->on_new_bottle_failed("Another machine operation is in progress. Please wait and try again.");
   }
   else
   {
@@ -322,7 +326,7 @@ void SignalController::on_update_bottle(const UpdateBottleStruct& update_bottle_
     thread_bottle_manager_ = std::make_unique<std::thread>(
         [this, update_bottle_struct]
         {
-          manager_.update_bottle(this, update_bottle_struct.prefix_path, update_bottle_struct.name, update_bottle_struct.folder_name,
+          manager_.update_bottle(this, update_bottle_struct.target, update_bottle_struct.name, update_bottle_struct.folder_name,
                                  update_bottle_struct.wine_bin_path, update_bottle_struct.description, update_bottle_struct.windows_version,
                                  update_bottle_struct.virtual_desktop_resolution, update_bottle_struct.audio, update_bottle_struct.is_debug_logging,
                                  update_bottle_struct.debug_log_level, update_bottle_struct.enable_dxvk_hud, update_bottle_struct.enable_gallium_hud,
@@ -338,9 +342,7 @@ void SignalController::on_clone_bottle(const CloneBottleStruct& clone_bottle_str
 {
   if (thread_bottle_manager_)
   {
-    main_window_->show_error_message("There is already running a thread. Please wait...");
-    // Close the clone window (signal as if the bottle was updated)
-    error_message_cloned_dispatcher_.emit();
+    clone_window_.clone_failed("Another machine operation is in progress. Please wait and try again.");
   }
   else
   {
@@ -405,11 +407,7 @@ void SignalController::on_bottle_cloned()
 void SignalController::on_error_message_created()
 {
   this->cleanup_bottle_manager_thread();
-
-  // Always close the wizard (signal as if the bottle was updated)
-  bottle_created_dispatcher_.emit();
-
-  main_window_->show_error_message(manager_.get_error_message());
+  main_window_->on_new_bottle_failed(manager_.get_error_message());
 }
 
 /**
@@ -433,9 +431,5 @@ void SignalController::on_error_message_updated()
 void SignalController::on_error_message_cloned()
 {
   this->cleanup_bottle_manager_thread();
-
-  // Always close the clone window (signal as if the bottle was updated)
-  bottle_cloned_dispatcher_.emit();
-
-  main_window_->show_error_message(manager_.get_error_message());
+  clone_window_.clone_failed(manager_.get_error_message());
 }

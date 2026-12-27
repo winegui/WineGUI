@@ -264,3 +264,176 @@ TEST_F(BottleConfigMigrationTest, DuplicateShortcutIdsCannotSelectBothRecords)
   EXPECT_NE(loaded.at(0).id, loaded.at(1).id);
   EXPECT_EQ(std::get<1>(BottleConfigFile::read_config_file(test_dir)).at(1).id, loaded.at(1).id);
 }
+
+TEST_F(BottleConfigMigrationTest, ExistingMachineGetsStableIdWithoutLosingUnrelatedSettings)
+{
+  CreateVersion3ConfigFile();
+  auto [config, apps] = BottleConfigFile::read_config_file(test_dir);
+  ASSERT_TRUE(g_uuid_string_is_valid(config.library.machine_id.c_str()));
+  EXPECT_TRUE(config.library.favourites.empty());
+
+  auto file = Glib::KeyFile::create();
+  file->load_from_file(config_file_path);
+  file->remove_key("General", "MachineId");
+  file->set_string("Extra", "Value", "keep me");
+  ASSERT_TRUE(file->save_to_file(config_file_path));
+
+  auto library = std::get<0>(BottleConfigFile::read_config_file(test_dir)).library;
+  ASSERT_TRUE(g_uuid_string_is_valid(library.machine_id.c_str()));
+  library.favourites = {"tool:regedit", "detected:example"};
+  ASSERT_TRUE(BottleConfigFile::write_favourites(test_dir, library));
+  file->load_from_file(config_file_path);
+  EXPECT_EQ(file->get_string("Extra", "Value"), "keep me");
+  EXPECT_EQ(file->get_string("General", "MachineId"), library.machine_id);
+  EXPECT_EQ(std::get<0>(BottleConfigFile::read_config_file(test_dir)).library.favourites, library.favourites);
+}
+
+TEST_F(BottleConfigMigrationTest, FavouritesFollowMachineAndShortcutEdits)
+{
+  auto config = BottleConfigFile::get_default_config(test_dir);
+  std::map<int, ApplicationData> apps{{0, {"First", "", "notepad", "a"}}, {1, {"Second", "", "winefile", "b"}}};
+  config.library.favourites = {"custom:a", "custom:b", "tool:regedit", "detected:example"};
+  ASSERT_TRUE(BottleConfigFile::write_config_file(test_dir, config, apps));
+  const auto id = config.library.machine_id;
+  std::tie(config, apps) = BottleConfigFile::read_config_file(test_dir);
+  EXPECT_EQ(config.library.favourites.size(), 4u);
+  config.name = "Renamed";
+  apps.erase(0);
+  apps.at(1).name = "Edited";
+  ASSERT_TRUE(BottleConfigFile::write_config_file(test_dir, config, apps));
+
+  const auto moved = test_dir + "/moved";
+  fs::create_directory(moved);
+  fs::rename(config_file_path, moved + "/winegui.ini");
+  auto library = std::get<0>(BottleConfigFile::read_config_file(moved)).library;
+  EXPECT_EQ(library.machine_id, id);
+  EXPECT_EQ(library.favourites, (std::set<std::string>{"custom:b", "tool:regedit", "detected:example"}));
+  library.favourites.clear();
+  ASSERT_TRUE(BottleConfigFile::write_favourites(moved, library));
+  EXPECT_TRUE(std::get<0>(BottleConfigFile::read_config_file(moved)).library.favourites.empty());
+}
+
+TEST_F(BottleConfigMigrationTest, IndependentCopyRejectsOriginalMachineUpdates)
+{
+  auto [source, apps] = BottleConfigFile::read_config_file(test_dir);
+  source.library.favourites.insert("tool:regedit");
+  ASSERT_TRUE(BottleConfigFile::write_favourites(test_dir, source.library));
+
+  const auto copy = test_dir + "/copy";
+  fs::create_directory(copy);
+  fs::copy_file(config_file_path, copy + "/winegui.ini");
+  auto duplicate = std::get<0>(BottleConfigFile::read_config_file(copy));
+  duplicate.library.machine_id = BottleConfigFile::new_id();
+  ASSERT_TRUE(BottleConfigFile::write_config_file(copy, duplicate, apps));
+  EXPECT_EQ(duplicate.library.favourites, source.library.favourites);
+  source.library.favourites.clear();
+  EXPECT_FALSE(BottleConfigFile::write_favourites(copy, source.library));
+  EXPECT_TRUE(BottleConfigFile::write_favourites(test_dir, source.library));
+  EXPECT_TRUE(std::get<0>(BottleConfigFile::read_config_file(copy)).library.favourites.contains("tool:regedit"));
+}
+
+TEST_F(BottleConfigMigrationTest, InvalidMachineIdAndMalformedFavouritesDoNotDiscardShortcuts)
+{
+  CreateVersion3ConfigFile();
+  {
+    std::ofstream file(config_file_path, std::ios::app);
+    file << "\n[Favourites]\nApplications=tool:bad\\q;\n"
+         << "\n[Application.0]\nName=Demo\nDescription=Keep me\nCommand=notepad\nId=one\n";
+  }
+  auto file = Glib::KeyFile::create();
+  file->load_from_file(config_file_path);
+  file->set_string("General", "MachineId", "../another-machine");
+  ASSERT_TRUE(file->save_to_file(config_file_path));
+
+  auto [config, apps] = BottleConfigFile::read_config_file(test_dir);
+  EXPECT_TRUE(g_uuid_string_is_valid(config.library.machine_id.c_str()));
+  EXPECT_TRUE(config.library.favourites.empty());
+  ASSERT_EQ(apps.size(), 1u);
+  EXPECT_EQ(apps.at(0).id, "one");
+  EXPECT_EQ(std::get<0>(BottleConfigFile::read_config_file(test_dir)).library.machine_id, config.library.machine_id);
+}
+
+TEST_F(BottleConfigMigrationTest, DescriptionsAreOptionalAndRefreshPreservesBothShortcuts)
+{
+  const std::string original = "[General]\nConfigVersion=4\nMachineId=bf7d1d0e-3229-420e-b820-c6161bcc378c\nName=Studio\n"
+                               "[Wine]\nBinaryPath=/my/wine\n[Logging]\nEnabled=false\nDebugLevel=1\n"
+                               "[Application.0]\nName=One\nCommand=notepad\nId=one\n"
+                               "[Application.1]\nName=Two\nDescription=Second\nCommand=winefile\nId=two\n"
+                               "[Favourites]\nApplications=custom:one;custom:two;\n";
+  std::ofstream(config_file_path) << original;
+  for (int refresh = 0; refresh < 2; ++refresh)
+  {
+    auto [config, apps] = BottleConfigFile::read_config_file(test_dir);
+    ASSERT_TRUE(config.load_error.empty());
+    EXPECT_TRUE(config.description.empty());
+    ASSERT_EQ(apps.size(), 2u);
+    EXPECT_TRUE(apps.at(0).description.empty());
+    EXPECT_EQ(apps.at(1).description, "Second");
+    EXPECT_EQ(config.library.favourites, (std::set<std::string>{"custom:one", "custom:two"}));
+    EXPECT_EQ(Glib::file_get_contents(config_file_path), original);
+  }
+}
+
+TEST_F(BottleConfigMigrationTest, FailedReadCannotOverwriteTheOriginalFile)
+{
+  const std::string partial = "[General]\nName=Studio\n[Logging]\nEnabled=true\nDebugLevel=1\n"
+                              "[Application.0]\nName=One\nCommand=notepad\nId=one\n"
+                              "[Application.1]\nName=Two\nId=two\n"
+                              "[Favourites]\nApplications=custom:one;custom:two;\n";
+  for (const std::string& original :
+       {partial, std::string("[invalid\nName=Test\n"),
+        std::string("[General]\nConfigVersion=broken\nName=Demo\n[Logging]\nEnabled=true\nDebugLevel=1\n"),
+        std::string("[General]\nConfigVersion=99\nName=Future\n[Wine]\nBinaryPath=\n[Logging]\nEnabled=true\nDebugLevel=1\n")})
+  {
+    SCOPED_TRACE(original);
+    std::ofstream(config_file_path) << original;
+    auto [config, apps] = BottleConfigFile::read_config_file(test_dir);
+    EXPECT_FALSE(config.load_error.empty());
+    EXPECT_TRUE(config.library.machine_id.empty());
+    EXPECT_TRUE(apps.empty());
+    EXPECT_EQ(Glib::file_get_contents(config_file_path), original);
+    EXPECT_FALSE(BottleConfigFile::write_config_file(test_dir, config, apps));
+    EXPECT_FALSE(BottleConfigFile::write_favourites(test_dir, config.library));
+    EXPECT_EQ(Glib::file_get_contents(config_file_path), original);
+  }
+}
+
+TEST_F(BottleConfigMigrationTest, DanglingConfigLinkIsNotReplacedByDefaults)
+{
+  fs::create_symlink("missing.ini", config_file_path);
+  const auto [config, apps] = BottleConfigFile::read_config_file(test_dir);
+  EXPECT_FALSE(config.load_error.empty());
+  EXPECT_TRUE(fs::is_symlink(config_file_path));
+  EXPECT_FALSE(fs::exists(test_dir + "/missing.ini"));
+}
+
+TEST_F(BottleConfigMigrationTest, EditTargetDoesNotFollowAReplacementWithTheSameNameAndFolder)
+{
+  const auto [beta, apps] = BottleConfigFile::read_config_file(test_dir);
+  const MachineIdentity target{beta.library.machine_id, test_dir};
+  ASSERT_TRUE(BottleConfigFile::matches_machine(target));
+
+  auto replacement = beta;
+  replacement.library.machine_id = BottleConfigFile::new_id();
+  ASSERT_TRUE(BottleConfigFile::write_config_file(test_dir, replacement, apps));
+  const auto untouched = Glib::file_get_contents(config_file_path);
+  EXPECT_FALSE(BottleConfigFile::matches_machine(target));
+  EXPECT_FALSE(BottleConfigFile::matches_machine({"", test_dir}));
+  EXPECT_EQ(Glib::file_get_contents(config_file_path), untouched);
+}
+
+TEST_F(BottleConfigMigrationTest, CheckingAnEditTargetCannotCreateOrRepairAMissingIdentity)
+{
+  const MachineIdentity target{BottleConfigFile::new_id(), test_dir};
+  EXPECT_FALSE(BottleConfigFile::matches_machine(target));
+  EXPECT_FALSE(fs::exists(config_file_path));
+
+  CreateLegacyConfigFile();
+  const auto original = Glib::file_get_contents(config_file_path);
+  EXPECT_FALSE(BottleConfigFile::matches_machine(target));
+  EXPECT_EQ(Glib::file_get_contents(config_file_path), original);
+
+  std::ofstream(config_file_path) << "[General\n";
+  EXPECT_FALSE(BottleConfigFile::matches_machine(target));
+  EXPECT_EQ(Glib::file_get_contents(config_file_path), "[General\n");
+}

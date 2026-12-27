@@ -2,7 +2,7 @@
  * Copyright (c) 2019-2025 WineGUI
  *
  * \file    launch_history.cc
- * \brief   Per-machine favourites and launch history
+ * \brief   Per-machine launch history
  * \author  Melroy van den Berg <melroy@melroy.org>
  *
  * This program is free software: you can redistribute it and/or modify
@@ -19,10 +19,8 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "main_window.h"
-#include <fcntl.h>
-#include <filesystem>
+#include <algorithm>
 #include <nlohmann/json.hpp>
-#include <sys/stat.h>
 
 namespace
 {
@@ -42,13 +40,13 @@ namespace
     Glib::file_set_contents(path, value.dump());
   }
 
-  void read_history(const Json& state, std::vector<string>& history, std::map<string, int64_t>& times)
+  void read_history(const Json& state, std::vector<string>& history, std::map<string, double>& times)
   {
     history = state.value("recent", std::vector<string>{});
-    times = state.value("times", std::map<string, int64_t>{});
+    times = state.value("times", std::map<string, double>{});
   }
 
-  void save_history(Json& state, const std::vector<string>& history, const std::map<string, int64_t>& times)
+  void save_history(Json& state, const std::vector<string>& history, const std::map<string, double>& times)
   {
     state["recent"] = history;
     state["times"] = Json::object();
@@ -58,51 +56,40 @@ namespace
   }
 }
 
-void MainWindow::load_library(const string& prefix)
+void MainWindow::load_launch_history(const string& machine_id)
 {
-  library_path.clear();
-  favourites.clear();
+  history_path.clear();
   history.clear();
   launch_times.clear();
-  // A directory keeps its identity on rename. A cloned prefix gets a new directory.
-  struct statx info{};
-  if (statx(AT_FDCWD, prefix.c_str(), 0, STATX_INO | STATX_BTIME, &info) != 0)
+  if (!general_config_data_.remember_recent_apps || !g_uuid_string_is_valid(machine_id.c_str()))
     return;
+
   const auto dir = Glib::build_filename(g_get_user_state_dir(), "winegui");
   if (g_mkdir_with_parents(dir.c_str(), 0700) != 0)
     return;
-  auto id = std::to_string(info.stx_dev_major) + "-" + std::to_string(info.stx_dev_minor) + "-" + std::to_string(info.stx_ino) + "-" +
-            std::to_string(info.stx_btime.tv_sec) + "-" + std::to_string(info.stx_btime.tv_nsec);
-  library_path = Glib::build_filename(dir, id + ".json");
+  history_path = Glib::build_filename(dir, machine_id + ".json");
   try
   {
-    const auto state = read_state(library_path);
-    favourites = state.value("favourites", std::set<string>{});
-    if (general_config_data_.remember_recent_apps)
-      read_history(state, history, launch_times);
+    read_history(read_state(history_path), history, launch_times);
   }
   catch (const std::exception& e)
   {
-    library_path.clear();
+    history_path.clear();
+    history.clear();
+    launch_times.clear();
     std::cerr << "Cannot read WineGUI history: " << e.what() << std::endl;
   }
 }
 
-void MainWindow::save_library()
+void MainWindow::save_launch_history()
 {
+  if (history_path.empty() || !general_config_data_.remember_recent_apps)
+    return;
   try
   {
-    if (library_path.empty())
-    {
-      show_warning_message("Unable to save favourites or history for this machine.");
-      return;
-    }
-    // Favourites remain editable while launch history is disabled.
-    auto state = read_state(library_path);
-    state["favourites"] = favourites;
-    if (general_config_data_.remember_recent_apps)
-      save_history(state, history, launch_times);
-    write_state(library_path, state);
+    Json state = Json::object();
+    save_history(state, history, launch_times);
+    write_state(history_path, state);
   }
   catch (const std::exception& e)
   {
@@ -110,21 +97,35 @@ void MainWindow::save_library()
   }
 }
 
-void MainWindow::record_launch(const string& path, const string& key)
+void MainWindow::forget_pending_launches(const string& key)
+{
+  std::erase_if(pending_history,
+                [&](const auto& entry)
+                {
+                  const auto launch = entry.lock();
+                  return !launch || (launch->path == history_path && (key.empty() || launch->key == key));
+                });
+}
+
+void MainWindow::record_launch(const string& path, const string& key, double started)
 {
   try
   {
     auto state = read_state(path);
     std::vector<string> keys;
-    std::map<string, int64_t> times;
+    std::map<string, double> times;
     read_history(state, keys, times);
+    // A long-running launcher can finish after a more recent one.
+    if (times.contains(key) && times.at(key) >= started)
+      return;
     std::erase(keys, key);
-    keys.insert(keys.begin(), key);
+    auto next = std::ranges::find_if(keys, [&](const string& other) { return !times.contains(other) || times.at(other) < started; });
+    keys.insert(next, key);
     if (keys.size() > 10)
       keys.resize(10);
-    times[key] = g_get_real_time() / G_USEC_PER_SEC;
+    times[key] = started;
     save_history(state, keys, times);
-    if (path == library_path && selected_machine())
+    if (path == history_path && selected_machine())
     {
       read_history(state, history, launch_times);
       render_recent();

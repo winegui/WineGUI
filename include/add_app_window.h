@@ -49,7 +49,7 @@ protected:
   Gtk::Box hbox_buttons;  /*!< box for buttons */
   Gtk::Grid add_app_grid; /*!< grid layout for settings */
 
-  Gtk::Label header_add_app_label;      /*!< header add app label */
+  Gtk::Label error_label;               /*!< Shortcut validation message */
   Gtk::Label name_label;                /*!< app name label */
   Gtk::Label description_label;         /*!< app description label */
   Gtk::Label command_label;             /*!< app command label */

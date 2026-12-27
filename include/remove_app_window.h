@@ -20,6 +20,8 @@
  */
 #pragma once
 
+#include "dialog_window.h"
+
 #include <gtkmm.h>
 
 // Forward declaration
@@ -45,10 +47,8 @@ public:
 
 protected:
   // Child widgets
-  Gtk::Box vbox;                              /*!< main vertical box */
-  Gtk::Box hbox_buttons;                      /*!< box for buttons */
-  Gtk::Label header_remove_app_label;         /*!< header add app label */
-  Gtk::Label header_remove_description_label; /*!< header explanation description label */
+  Gtk::Box vbox;         /*!< main vertical box */
+  Gtk::Box hbox_buttons; /*!< box for buttons */
 
   Gtk::ListBox app_list_box;          /*!< application list box */
   Gtk::Button select_all_button;      /*!< select all button */
@@ -57,6 +57,8 @@ protected:
   Gtk::Button cancel_button;          /*!< cancel button */
 
 private:
+  DialogWindow error_dialog_{*this, DialogWindow::DialogType::ERROR};
+
   std::vector<std::string> displayed_ids;
   BottleItem* active_bottle_; /*!< Current active bottle */
 

@@ -20,10 +20,14 @@
  */
 #pragma once
 
+#include "app_list_struct.h"
+#include "dialog_window.h"
+
 #include <gtkmm.h>
 
 // Forward declaration
 class BottleItem;
+struct BottleConfigData;
 
 /**
  * \class EnvVarModelRow
@@ -54,7 +58,7 @@ class BottleConfigureEnvVarWindow : public Gtk::Window
 {
 public:
   // Signals
-  sigc::signal<void()> config_saved; /*!< bottle config is saved signal */
+  sigc::signal<void(const BottleConfigData&)> config_saved; /*!< bottle config is saved signal */
 
   explicit BottleConfigureEnvVarWindow(Gtk::Window& parent);
   virtual ~BottleConfigureEnvVarWindow();
@@ -64,16 +68,13 @@ public:
 
 protected:
   // Child widgets
-  Gtk::Box vbox;           /*!< main vertical box */
-  Gtk::Box hbox_buttons;   /*!< box for add/remove buttons */
-  Gtk::Box hbox_2_buttons; /*!< box save button and cancel button */
+  Gtk::Box vbox;         /*!< main vertical box */
+  Gtk::Box hbox_buttons; /*!< variable and dialog actions */
 
-  Gtk::Label header_configure_env_var_label; /*!< header config env var label */
-  Gtk::Label environment_variables_label;    /*!< Environment variables label */
-  Gtk::Button add_button;                    /*!< Add button */
-  Gtk::Button remove_button;                 /*!< Remove button */
-  Gtk::Button save_button;                   /*!< Save button */
-  Gtk::Button cancel_button;                 /*!< Save button */
+  Gtk::Button add_button;    /*!< Add button */
+  Gtk::Button remove_button; /*!< Remove button */
+  Gtk::Button save_button;   /*!< Save button */
+  Gtk::Button cancel_button; /*!< Cancel button */
 
   Gtk::ScrolledWindow m_ScrolledWindow;
   Gtk::ColumnView m_ColumnView;
@@ -81,6 +82,10 @@ protected:
   Glib::RefPtr<Gtk::SingleSelection> env_var_selection_model_;
 
 private:
+  DialogWindow error_dialog_{*this, DialogWindow::DialogType::ERROR};
+  DialogWindow shortcut_warning_;
+
+  MachineIdentity edit_target_;
   BottleItem* active_bottle_; /*!< Current active bottle */
 
   // Signal handlers

@@ -21,7 +21,9 @@
 #include "create_shortcut_window.h"
 #include "bottle_item.h"
 #include "helper.h"
+#include "shortcut_label.h"
 #include "umu_launcher_manager.h"
+#include "window_keys.h"
 
 #include <iostream>
 
@@ -30,50 +32,34 @@
  * \param parent Reference to parent GTK Window
  */
 CreateShortcutWindow::CreateShortcutWindow(Gtk::Window& parent)
-    : vbox(Gtk::Orientation::VERTICAL, 4),
-      header_label("Create menu or desktop shortcuts"),
-      description_label("For each application below, add a shortcut to your applications menu or to your desktop."),
+    : vbox(Gtk::Orientation::VERTICAL, 12),
+      description_label("Choose where to add each shortcut."),
       close_button("Close"),
       preparation_dialog_(*this),
       active_bottle_(nullptr)
 {
   set_transient_for(parent);
-  set_title("Create Application shortcuts");
-  set_default_size(600, 500);
+  set_title("Create Menu or Desktop Shortcuts");
+  set_default_size(600, 400);
   set_modal(true);
+  WindowKeys::close_on_escape(*this);
 
-  Pango::FontDescription fd_label;
-  fd_label.set_size(12 * PANGO_SCALE);
-  fd_label.set_weight(Pango::Weight::BOLD);
-  auto font_label = Pango::Attribute::create_attr_font_desc(fd_label);
-  Pango::AttrList attr_list_header_label;
-  attr_list_header_label.insert(font_label);
-  header_label.set_attributes(attr_list_header_label);
-  header_label.set_margin_top(5);
-  header_label.set_margin_bottom(5);
-
-  description_label.set_margin_bottom(5);
+  vbox.set_margin(12);
+  description_label.set_xalign(0);
   description_label.set_wrap(true);
 
   app_list_box.set_selection_mode(Gtk::SelectionMode::NONE);
   app_list_box.set_can_focus(false);
   scrolled_window.set_child(app_list_box);
-  scrolled_window.set_policy(Gtk::PolicyType::AUTOMATIC, Gtk::PolicyType::AUTOMATIC);
+  scrolled_window.set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
   scrolled_window.set_vexpand(true);
   scrolled_window.set_hexpand(true);
-  scrolled_window.set_margin_start(6);
-  scrolled_window.set_margin_end(6);
+  scrolled_window.set_has_frame(true);
+  close_button.set_halign(Gtk::Align::END);
 
-  hbox_buttons.set_orientation(Gtk::Orientation::HORIZONTAL);
-  hbox_buttons.set_spacing(4);
-  hbox_buttons.set_halign(Gtk::Align::END);
-  hbox_buttons.set_margin(6);
-  hbox_buttons.append(close_button);
-
-  vbox.append(header_label);
   vbox.append(description_label);
   vbox.append(scrolled_window);
-  vbox.append(hbox_buttons);
+  vbox.append(close_button);
   set_child(vbox);
 
   // Signals
@@ -118,9 +104,9 @@ void CreateShortcutWindow::reset_active_bottle()
 
 /**
  * \brief Provide the list of applications that will be shown, before showing the window
- * \param[in] applications Vector of (name, description, command) tuples
+ * \param[in] applications Applications including their stable shortcut IDs
  */
-void CreateShortcutWindow::set_applications(const std::vector<ShortcutAppData>& applications)
+void CreateShortcutWindow::set_applications(const std::vector<ApplicationData>& applications)
 {
   applications_ = applications;
 }
@@ -154,24 +140,11 @@ void CreateShortcutWindow::clear_list()
  */
 void CreateShortcutWindow::populate_list()
 {
-  for (const auto& [name, description, command] : applications_)
+  for (const auto& app : applications_)
   {
     auto* row_box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
-    row_box->set_margin_top(4);
-    row_box->set_margin_bottom(4);
-    row_box->set_margin_start(6);
-    row_box->set_margin_end(6);
-
-    // Name (+ description) label, expanding to push the buttons to the right
-    Glib::ustring label_text = "<b>" + name + "</b>";
-    if (!description.empty())
-      label_text += "\n<small>" + description + "</small>";
-    auto* label = Gtk::make_managed<Gtk::Label>();
-    label->set_markup(label_text);
-    label->set_halign(Gtk::Align::START);
-    label->set_xalign(0.0);
-    label->set_hexpand(true);
-    row_box->append(*label);
+    row_box->set_margin(6);
+    row_box->append(make_shortcut_label(app));
 
     auto* menu_button = Gtk::make_managed<Gtk::Button>("To Menu");
     menu_button->set_tooltip_text("Add a shortcut to your applications menu");
@@ -181,19 +154,16 @@ void CreateShortcutWindow::populate_list()
     desktop_button->set_valign(Gtk::Align::CENTER);
 
     // Capture the app data by value for each button
-    Glib::ustring cap_name = name;
-    Glib::ustring cap_description = description;
-    std::string cap_command = command;
     menu_button->signal_clicked().connect(
-        [this, cap_name, cap_description, cap_command, menu_button]()
+        [this, app, menu_button]()
         {
-          if (on_create_clicked(cap_name, cap_description, cap_command, false))
+          if (on_create_clicked(app, false))
             menu_button->set_label("Added ✓");
         });
     desktop_button->signal_clicked().connect(
-        [this, cap_name, cap_description, cap_command, desktop_button]()
+        [this, app, desktop_button]()
         {
-          if (on_create_clicked(cap_name, cap_description, cap_command, true))
+          if (on_create_clicked(app, true))
             desktop_button->set_label("Added ✓");
         });
 
@@ -220,12 +190,10 @@ void CreateShortcutWindow::show_creation_error(const Glib::ustring& detail)
 
 /**
  * \brief Create a host shortcut (.desktop file) for a single application
- * \param[in] name Application name
- * \param[in] description Application description
- * \param[in] command Application command
+ * \param[in] app Application to export
  * \param[in] to_desktop If true add to the desktop, otherwise to the applications menu
  */
-bool CreateShortcutWindow::on_create_clicked(const Glib::ustring& name, const Glib::ustring& description, const std::string& command, bool to_desktop)
+bool CreateShortcutWindow::on_create_clicked(const ApplicationData& app, bool to_desktop)
 {
   if (!active_bottle_ || active_bottle_->broken())
   {
@@ -243,7 +211,7 @@ bool CreateShortcutWindow::on_create_clicked(const Glib::ustring& name, const Gl
   {
     if (preparation_thread_ && preparation_thread_->joinable())
       return false;
-    pending_shortcut_ = {name, description, command, to_desktop};
+    pending_shortcut_ = {app, to_desktop};
     preparation_cancelled_.store(false);
     {
       std::lock_guard<std::mutex> lock(preparation_mutex_);
@@ -272,10 +240,10 @@ bool CreateShortcutWindow::on_create_clicked(const Glib::ustring& name, const Gl
     return false;
   }
 
-  return create_shortcut(name, description, command, to_desktop);
+  return create_shortcut(app, to_desktop);
 }
 
-bool CreateShortcutWindow::create_shortcut(const Glib::ustring& name, const Glib::ustring& description, const std::string& command, bool to_desktop)
+bool CreateShortcutWindow::create_shortcut(const ApplicationData& app, bool to_desktop)
 {
   if (active_bottle_ == nullptr)
     return false;
@@ -294,8 +262,7 @@ bool CreateShortcutWindow::create_shortcut(const Glib::ustring& name, const Glib
   }
 
   std::string icon = Helper::get_image_location("logo_big.png");
-  std::string app_name = name;
-  std::string comment = description;
+  const auto& [app_name, comment, command, id] = app;
   std::string bottle_name = active_bottle_->name();
 
   // Sanitized, deterministic file name so re-creating overwrites rather than duplicates
@@ -307,7 +274,7 @@ bool CreateShortcutWindow::create_shortcut(const Glib::ustring& name, const Glib
         Helper::build_desktop_exec_line(active_bottle_->use_wine64(), active_bottle_->wine_location(), active_bottle_->wine_bin_path(), command,
                                         active_bottle_->env_vars(), active_bottle_->cpu_core_limit());
     if (!Helper::create_desktop_file(target_dir, basename, app_name, comment, exec_line, icon, bottle_name, to_desktop,
-                                     active_bottle_->wine_location(), command))
+                                     active_bottle_->wine_location(), command, id))
     {
       show_creation_error("Could not write the shortcut file to disk.");
       return false;
@@ -334,7 +301,7 @@ bool CreateShortcutWindow::create_shortcut(const Glib::ustring& name, const Glib
   if (!get_visible())
   {
     auto dialog = Gtk::AlertDialog::create("Shortcut created");
-    dialog->set_detail(name + (to_desktop ? " was added to your desktop." : " was added to your applications menu."));
+    dialog->set_detail(app_name + (to_desktop ? " was added to your desktop." : " was added to your applications menu."));
     dialog->show(*get_transient_for());
   }
   return true;
@@ -358,6 +325,6 @@ void CreateShortcutWindow::on_preparation_finished()
     return;
   }
 
-  const auto& [name, description, command, to_desktop] = pending_shortcut_;
-  create_shortcut(name, description, command, to_desktop);
+  const auto& [app, to_desktop] = pending_shortcut_;
+  create_shortcut(app, to_desktop);
 }

@@ -59,13 +59,13 @@ public:
 
   // Signal handlers
   virtual Glib::ustring on_bottle_cloned();
+  void clone_failed(const Glib::ustring& reason);
 
 protected:
   // Child widgets
   Gtk::Box vbox;                                   /*!< Main vertical box */
   Gtk::Box hbox_buttons;                           /*!< Box for buttons */
   Gtk::Grid clone_grid;                            /*!< Grid layout for form */
-  Gtk::Label header_clone_label;                   /*!< Header clone label */
   Gtk::Label name_label;                           /*!< Name label */
   Gtk::Label folder_name_label;                    /*!< Folder name label */
   Gtk::Label description_label;                    /*!< Description label */

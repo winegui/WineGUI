@@ -26,7 +26,16 @@ EnableLoggingStderr=false
 CheckForUpdatesStartup=false
 ```
 
-Replace `<fixture>` with the actual absolute path. `DisplayDefaultWineMachine=false` prevents the user's `~/.wine` prefix from appearing in the test app. Set both `XDG_CONFIG_HOME=<fixture>/config` and `XDG_DATA_HOME=<fixture>/data` on every WineGUI launch.
+Replace `<fixture>` with the actual absolute path. `DisplayDefaultWineMachine=false` prevents the user's `~/.wine` prefix from appearing in the test app.
+
+Set the following in the fixture shell **before** starting Wine or `dbus-run-session`. The private bus and its activated services must inherit the private runtime directory. Otherwise the test accessibility bus can replace and unlink the desktop's AT-SPI socket. Use a separate X display for automated clicks.
+
+```bash
+: "${fixture:?Set fixture to the absolute path created by mktemp}"
+mkdir -m 700 "$fixture/runtime"
+export XDG_RUNTIME_DIR="$fixture/runtime" XDG_CACHE_HOME="$fixture/cache"
+export XDG_CONFIG_HOME="$fixture/config" XDG_DATA_HOME="$fixture/data" XDG_STATE_HOME="$fixture/state"
+```
 
 Initialize only a throwaway prefix, for example `env WINEPREFIX=<fixture>/data/winegui/prefixes/LiveCase WINEDEBUG=-all wineboot -u`. Create its `winegui.ini` using the current `BottleConfigFile` keys, including an effective `CpuCoreLimit` for affinity tests and `[Application.N]` entries for the commands under test. Keep `BinaryPath` empty for the system Wine runner unless tracing arguments as described below. Use `<fixture>/cwd` as the app's process working directory when testing relative paths.
 
@@ -39,7 +48,7 @@ When the difference is argument splitting, optionally create an executable `<fix
 Build baseline and candidate binaries from their exact source trees. A detached temporary worktree is suitable for the baseline when the current checkout has uncommitted candidate changes. Launch one binary at a time from `<fixture>/cwd`, for example:
 
 ```text
-dbus-run-session -- env XDG_CONFIG_HOME=<fixture>/config XDG_DATA_HOME=<fixture>/data GSETTINGS_SCHEMA_DIR=<binary-build-dir> WINEDEBUG=-all <binary>
+dbus-run-session -- env GSETTINGS_SCHEMA_DIR=<binary-build-dir> WINEDEBUG=-all <binary>
 ```
 
 Find the window by the launched PID (`xdotool search --pid <pid>`), confirm it is viewable, and drive the fixture application row. Capture the Wine arguments and the target window or failure. A missing window alone is inconclusive; pair it with the recorded arguments or another direct observation. Repeat with the candidate binary under the same fixture conditions.

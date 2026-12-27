@@ -22,6 +22,7 @@
 #include "bottle_config_file.h"
 #include "bottle_item.h"
 #include "helper.h"
+#include "window_keys.h"
 #include <iostream>
 
 /**
@@ -29,68 +30,34 @@
  * \param parent Reference to parent GTK Window
  */
 BottleConfigureEnvVarWindow::BottleConfigureEnvVarWindow(Gtk::Window& parent)
-    : vbox(Gtk::Orientation::VERTICAL, 4),
-      hbox_buttons(Gtk::Orientation::HORIZONTAL, 4),
-      hbox_2_buttons(Gtk::Orientation::HORIZONTAL, 4),
-      header_configure_env_var_label("Configure Environment Variables"),
-      environment_variables_label("Current environment variables set for this machine:"),
+    : vbox(Gtk::Orientation::VERTICAL, 12),
+      hbox_buttons(Gtk::Orientation::HORIZONTAL, 8),
       add_button("Add"),
       remove_button("Remove"),
       save_button("Save"),
       cancel_button("Cancel"),
+      shortcut_warning_(parent, DialogWindow::DialogType::WARNING),
       active_bottle_(nullptr)
 {
   set_transient_for(parent);
   set_title("Configure Environment Variables");
-  set_default_size(500, 500);
+  set_default_size(520, 360);
   set_modal(true);
+  WindowKeys::close_on_escape(*this);
 
-  Pango::FontDescription fd_label;
-  fd_label.set_size(12 * PANGO_SCALE);
-  fd_label.set_weight(Pango::Weight::BOLD);
-  auto font_label = Pango::Attribute::create_attr_font_desc(fd_label);
-  Pango::AttrList attr_list_header_label;
-  attr_list_header_label.insert(font_label);
-  header_configure_env_var_label.set_attributes(attr_list_header_label);
-  header_configure_env_var_label.set_margin_top(5);
-  header_configure_env_var_label.set_margin_bottom(5);
+  vbox.set_margin(12);
+  m_ScrolledWindow.set_child(m_ColumnView);
+  m_ScrolledWindow.set_has_frame(true);
+  m_ScrolledWindow.set_vexpand(true);
+  vbox.append(m_ScrolledWindow);
 
-  environment_variables_label.set_halign(Gtk::Align::START);
-  environment_variables_label.set_margin_start(6);
-
-  remove_button.set_halign(Gtk::Align::FILL);
-  remove_button.set_margin_bottom(5);
-  add_button.set_halign(Gtk::Align::FILL);
-  add_button.set_margin_bottom(5);
-  // Add / remove buttons
-  hbox_buttons.set_homogeneous(true);
-  hbox_buttons.set_margin(6);
-  hbox_buttons.set_margin_bottom(2);
-  hbox_buttons.set_halign(Gtk::Align::FILL);
   hbox_buttons.append(add_button);
   hbox_buttons.append(remove_button);
-  // Save / Cancel buttons
-  hbox_2_buttons.append(save_button);
-  hbox_2_buttons.append(cancel_button);
-  hbox_2_buttons.set_halign(Gtk::Align::END);
-  hbox_2_buttons.set_margin(6);
-
-  // Add ColumnView to a scrolled window
-  m_ScrolledWindow.set_child(m_ColumnView);
-  m_ScrolledWindow.set_margin_start(6);
-  m_ScrolledWindow.set_margin_end(6);
-  m_ScrolledWindow.set_margin_bottom(6);
-  m_ScrolledWindow.set_vexpand(true);
-  m_ScrolledWindow.set_hexpand(true);
-  m_ScrolledWindow.set_halign(Gtk::Align::FILL);
-  m_ScrolledWindow.set_valign(Gtk::Align::FILL);
-
-  vbox.append(header_configure_env_var_label);
-  vbox.append(environment_variables_label);
-  vbox.append(m_ScrolledWindow);
+  save_button.set_hexpand(true);
+  save_button.set_halign(Gtk::Align::END);
+  hbox_buttons.append(save_button);
+  hbox_buttons.append(cancel_button);
   vbox.append(hbox_buttons);
-  vbox.append(hbox_2_buttons);
-
   set_child(vbox);
 
   // Create list model
@@ -100,6 +67,9 @@ BottleConfigureEnvVarWindow::BottleConfigureEnvVarWindow(Gtk::Window& parent)
   env_var_selection_model_->set_autoselect(false);
   env_var_selection_model_->set_can_unselect(true);
   m_ColumnView.set_model(env_var_selection_model_);
+  remove_button.set_sensitive(false);
+  env_var_selection_model_->property_selected().signal_changed().connect(
+      [this] { remove_button.set_sensitive(env_var_selection_model_->get_selected() != GTK_INVALID_LIST_POSITION); });
 
   // Name column
   auto factory = Gtk::SignalListItemFactory::create();
@@ -235,6 +205,7 @@ void BottleConfigureEnvVarWindow::load_environment_variables_from_config()
   // Clear list model
   env_var_store_->remove_all();
 
+  edit_target_ = active_bottle_ ? active_bottle_->identity() : MachineIdentity{};
   if (active_bottle_ != nullptr)
   {
     std::string prefix_path = active_bottle_->wine_location();
@@ -281,15 +252,21 @@ void BottleConfigureEnvVarWindow::on_cancel_button_clicked()
  */
 void BottleConfigureEnvVarWindow::on_save_button_clicked()
 {
-  if (active_bottle_ != nullptr)
+  if (active_bottle_ && active_bottle_->identity() == edit_target_ && BottleConfigFile::matches_machine(edit_target_))
   {
-    std::string prefix_path = active_bottle_->wine_location();
+    const auto& prefix_path = edit_target_.prefix;
     // Read existing config data
     BottleConfigData bottle_config;
     std::vector<std::pair<std::string, std::string>> env_vars;
     env_vars.reserve(2);
     std::map<int, ApplicationData> app_list;
     std::tie(bottle_config, app_list) = BottleConfigFile::read_config_file(prefix_path);
+
+    if (!bottle_config.load_error.empty() || bottle_config.library.machine_id != edit_target_.machine_id)
+    {
+      error_dialog_.show_message("The machine changed. Reopen the environment variables before saving.");
+      return;
+    }
 
     // Get all items from the model
     const auto n_items = env_var_store_->get_n_items();
@@ -314,37 +291,24 @@ void BottleConfigureEnvVarWindow::on_save_button_clicked()
     // Save application to bottle config
     if (!BottleConfigFile::write_config_file(prefix_path, bottle_config, app_list))
     {
-      Gtk::MessageDialog dialog(*this, "Error occurred during saving bottle config file.", false, Gtk::MessageType::ERROR, Gtk::ButtonsType::OK);
-      dialog.set_title("An error has occurred!");
-      dialog.set_modal(true);
-      dialog.present();
+      error_dialog_.show_message("Could not save the environment variables.");
     }
     else
     {
       const auto stale_shortcuts = Helper::refresh_managed_shortcuts(active_bottle_->name(), prefix_path, bottle_config, app_list, prefix_path);
+      set_visible(false);
       if (!stale_shortcuts.empty())
       {
-        Gtk::MessageDialog dialog(
-            *this,
-            "The environment variables were saved, but one or more WineGUI shortcuts could not be refreshed. Recreate those shortcuts manually.",
-            false, Gtk::MessageType::WARNING, Gtk::ButtonsType::OK);
-        dialog.set_title("Shortcuts need attention");
-        dialog.set_modal(true);
-        dialog.present();
+        shortcut_warning_.show_message(
+            "The environment variables were saved, but some shortcuts could not be refreshed. Recreate those shortcuts manually.");
       }
-      set_visible(false); // Hide the window
 
       // Trigger update config signal (so the bottle config file will be re-read)
-      config_saved.emit();
+      config_saved.emit(bottle_config);
     }
   }
   else
   {
-    Gtk::MessageDialog dialog(*this, "Error occurred during saving, because there is no active Windows machine set.", false, Gtk::MessageType::ERROR,
-                              Gtk::ButtonsType::OK);
-    dialog.set_title("Error during new application saving");
-    dialog.set_modal(true);
-    dialog.present();
-    std::cout << "Error: No current Windows machine is set. Change won't be saved." << std::endl;
+    error_dialog_.show_message("The original machine is no longer available. No environment variables were saved.");
   }
 }

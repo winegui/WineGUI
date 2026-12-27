@@ -214,20 +214,6 @@ void Application::prepare_existing_geproton_support()
 
 void Application::on_action_quit()
 {
-  // Gio::Application::quit() will make Gio::Application::run() return,
-  // but it's a crude way of ending the program. The window is not removed
-  // from the application. Neither the window's nor the application's
-  // destructors will be called, because there will be remaining reference
-  // counts in both of them. If we want the destructors to be called, we
-  // must remove the window from the application. See Application's constructor.
-  // A window can be removed from an application with Gtk::Application::remove_window()
-  // or Gtk::Window::unset_application().
-  auto windows = get_windows();
-  for (auto window : windows)
-    remove_window(*window);
-
-  // Not really necessary, when Gtk::Application::remove_window() is called,
-  // unless Gio::Application::hold() has been called without a corresponding
-  // call to Gio::Application::release().
-  quit();
+  // Use the window's normal close path so File > Exit and Ctrl+Q save the layout too.
+  main_window_->close();
 }

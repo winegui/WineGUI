@@ -20,6 +20,7 @@
  */
 #include "preferences_window.h"
 #include "general_config_file.h"
+#include "window_keys.h"
 
 namespace
 {
@@ -83,7 +84,7 @@ void PreferencesWindow::add_color_scheme_row(AdwPreferencesGroup* group)
 
 PreferencesWindow::PreferencesWindow(Gtk::Window& parent)
     : vbox(Gtk::Orientation::VERTICAL),
-      hbox_buttons(Gtk::Orientation::HORIZONTAL, 6),
+      hbox_buttons(Gtk::Orientation::HORIZONTAL, 8),
       save_button("Save"),
       cancel_button("Cancel")
 {
@@ -91,6 +92,7 @@ PreferencesWindow::PreferencesWindow(Gtk::Window& parent)
   set_title("WineGUI Preferences");
   set_default_size(580, -1);
   set_modal(true);
+  WindowKeys::close_on_escape(*this);
 
   auto scroll = Gtk::make_managed<Gtk::ScrolledWindow>();
   scroll->set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
@@ -239,10 +241,7 @@ void PreferencesWindow::on_save_button_clicked()
   general_config.remember_recent_apps = adw_switch_row_get_active(remember_recent_apps_switch);
   if (!GeneralConfigFile::write_config_file(general_config))
   {
-    Gtk::MessageDialog dialog(*this, "Error occurred during saving generic config file.", false, Gtk::MessageType::ERROR, Gtk::ButtonsType::OK);
-    dialog.set_title("An error has occurred!");
-    dialog.set_modal(true);
-    dialog.present();
+    error_dialog_.show_message("Could not save your preferences. Check write access to the WineGUI configuration folder.");
   }
   else
   {

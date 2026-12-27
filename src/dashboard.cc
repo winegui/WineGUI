@@ -109,6 +109,8 @@ namespace
  window.dialog.message:not(.csd) .dialog-action-area {margin:20px 24px 24px;border-spacing:12px;}
 
  .wg-pane, .wg-pane list {background-color:@sidebar_bg_color; color:@sidebar_fg_color;}
+ /* Leave the grab area on the dashboard side of the one-pixel divider. */
+ .wg-app-split > separator.wide {min-width:5px;margin-right:1px;border:0;background:transparent;box-shadow:1px 0 alpha(currentColor,.15);}
  .wg-pane button.flat {min-width:20px;min-height:22px;padding:4px;}
  .wg-pane row {padding:0;border-radius:0;}
  .wg-pane row:selected {background-color:alpha(@accent_bg_color,.21);color:@sidebar_fg_color;}
@@ -133,6 +135,9 @@ namespace
  .wg-foot {padding:5px 12px;border-top:1px solid alpha(currentColor,.15);font-weight:normal;}
  .wg-app {padding:2px 6px;}
  .wg-app button.flat {padding:3px;}
+ /* In Applications, the launch button owns the space up to the pane edge. */
+ .wg-pane .wg-app {padding:0 6px 0 0;background-color:transparent;}
+ .wg-pane .wg-app > button.flat {margin-left:-1px;padding:5px 3px 5px 7px;border-radius:0 9px 9px 0;}
  )");
     Gtk::StyleContext::add_provider_for_display(Gdk::Display::get_default(), css, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
   }
@@ -148,6 +153,9 @@ void MainWindow::build_panels()
   main_paned.set_shrink_start_child(false);
   main_paned.set_end_child(container_paned);
   main_paned.set_shrink_end_child(false);
+  // Keep the resize target inside the separator, off the application buttons.
+  container_paned.add_css_class("wg-app-split");
+  container_paned.set_wide_handle();
   container_paned.set_shrink_start_child(false);
   center.set_size_request(390, -1);
   container_paned.set_start_child(center);
@@ -175,7 +183,7 @@ void MainWindow::build_panels()
   bottles_listbox.set_filter_func(
       [this](Gtk::ListBoxRow* row)
       {
-        auto b = static_cast<BottleItem*>(row);
+        const auto* b = static_cast<const BottleItem*>(row);
         auto text = b->name() + " " + b->folder_name() + " " + BottleTypes::to_string(b->windows());
         return text.casefold().find(machine_search.get_text().casefold()) != Glib::ustring::npos;
       });
@@ -209,7 +217,7 @@ void MainWindow::build_panels()
   drawer.add_css_class("wg-drawer");
   drawer.set_has_frame(false);
   drawer.set_child(drawer_content);
-  drawer.set_tooltip_text("Applications");
+  drawer.set_tooltip_text("Show applications");
   drawer.set_popover(drawer_panel);
   drawer.set_visible(false);
   drawer_panel.set_halign(Gtk::Align::END);
@@ -247,8 +255,8 @@ void MainWindow::build_dashboard()
   name_label.set_ellipsize(Pango::EllipsizeMode::END);
   name_label.set_xalign(0);
   title.append(name_label);
-  title.append(state);
-  state.set_valign(Gtk::Align::CENTER);
+  title.append(machine_status);
+  machine_status.set_valign(Gtk::Align::CENTER);
   subtitle.set_ellipsize(Pango::EllipsizeMode::END);
   subtitle.set_xalign(0);
   subtitle.add_css_class("dim-label");
@@ -261,16 +269,16 @@ void MainWindow::build_dashboard()
   machine_toolbar.add_css_class("wg-machine-toolbar");
   machine_toolbar.set_hexpand(true);
   // Keep the familiar visual order, but retain launch and configuration first when space is tight.
-  machine_toolbar.add_button("New", "list-add-symbolic", "win.new_bottle", 6);
-  machine_toolbar.add_button("Edit", "document-edit-symbolic", "win.edit_bottle", 3);
-  machine_toolbar.add_button("Clone", "edit-copy-symbolic", "win.clone_bottle", 4);
+  machine_toolbar.add_button("New", "list-add-symbolic", "win.new_bottle", 6, "Create a Wine machine");
+  machine_toolbar.add_button("Edit", "document-edit-symbolic", "win.edit_bottle", 3, "Edit machine settings");
+  machine_toolbar.add_button("Clone", "edit-copy-symbolic", "win.clone_bottle", 4, "Duplicate this machine");
   machine_toolbar.add_separator();
-  machine_toolbar.add_button("Configure", "preferences-system-symbolic", "win.configure_bottle", 2);
-  machine_toolbar.add_button("Run Program", "media-playback-start-symbolic", "win.run", 1);
+  machine_toolbar.add_button("Configure", "preferences-system-symbolic", "win.configure_bottle", 2, "Install extra packages");
+  machine_toolbar.add_button("Run Program", "media-playback-start-symbolic", "win.run", 1, "Run an EXE or MSI");
   machine_toolbar.add_separator();
-  machine_toolbar.add_button("Reboot", "system-reboot-symbolic", "win.reboot_bottle", 7);
-  machine_toolbar.add_button("Update Config", "view-refresh-symbolic", "win.update_bottle", 8);
-  machine_toolbar.add_button("Kill Processes", "process-stop-symbolic", "win.kill_processes", 5);
+  machine_toolbar.add_button("Reboot", "system-reboot-symbolic", "win.reboot_bottle", 7, "Simulate a Windows restart");
+  machine_toolbar.add_button("Update Config", "view-refresh-symbolic", "win.update_bottle", 8, "Refresh Wine configuration");
+  machine_toolbar.add_button("Kill Processes", "process-stop-symbolic", "win.kill_processes", 5, "Stop this machine’s processes");
   buttons.append(machine_toolbar);
   drawer.set_valign(Gtk::Align::CENTER);
   buttons.append(drawer);
@@ -282,7 +290,7 @@ void MainWindow::build_dashboard()
   add_action("prefix_folder",
              [this]()
              {
-               if (auto bottle = selected_machine())
+               if (const auto* bottle = selected_machine())
                {
                  try
                  {
@@ -295,9 +303,9 @@ void MainWindow::build_dashboard()
                }
              });
   overview.append(tools);
-  tools.append(*OverflowToolbar::make_button("Open C: Drive", "drive-harddisk-symbolic", "win.open_c_drive"));
-  tools.append(*OverflowToolbar::make_button("Prefix Folder", "folder-open-symbolic", "win.prefix_folder"));
-  tools.append(*OverflowToolbar::make_button("Open Log", "text-x-generic-symbolic", "win.open_log_file"));
+  tools.append(*OverflowToolbar::make_button("Open C: Drive", "drive-harddisk-symbolic", "win.open_c_drive", "Browse the C: drive"));
+  tools.append(*OverflowToolbar::make_button("Prefix Folder", "folder-open-symbolic", "win.prefix_folder", "Browse the Wine prefix"));
+  tools.append(*OverflowToolbar::make_button("Open Log", "text-x-generic-symbolic", "win.open_log_file", "View the Wine log"));
 
   heading(recent_section, "Recently launched").add_css_class("title-3");
   recent_section.set_spacing(8);
@@ -316,10 +324,13 @@ BottleItem* MainWindow::selected_machine()
 void MainWindow::set_machine_actions_enabled(bool sensitive)
 {
   auto b = selected_machine();
-  bool ready = sensitive && b && !b->broken();
-  applications.set_sensitive(sensitive);
-  for (auto name : {"run", "export_shortcut", "remove_bottle", "edit_bottle", "clone_bottle", "open_c_drive", "open_log_file", "kill_processes"})
+  const bool configured = sensitive && b && b->config_error.empty();
+  const bool ready = configured && !b->broken();
+  applications.set_sensitive(configured);
+  for (auto name : {"remove_bottle", "open_c_drive", "open_log_file"})
     std::dynamic_pointer_cast<Gio::SimpleAction>(lookup_action(name))->set_enabled(sensitive);
+  for (auto name : {"run", "export_shortcut", "edit_bottle", "clone_bottle", "kill_processes"})
+    std::dynamic_pointer_cast<Gio::SimpleAction>(lookup_action(name))->set_enabled(configured);
   for (auto name : {"configure_bottle", "reboot_bottle", "update_bottle"})
     std::dynamic_pointer_cast<Gio::SimpleAction>(lookup_action(name))->set_enabled(ready);
 }
@@ -338,7 +349,7 @@ void MainWindow::update_status()
     if (active && !b->broken())
       ++live;
     if (b->is_selected())
-      state.update(b->broken(), active);
+      machine_status.update(b->broken(), active);
   }
   machine_count.set_text(std::to_string(count));
   totals.set_text(std::to_string(count) + (count == 1 ? " machine" : " machines"));
@@ -414,7 +425,7 @@ void MainWindow::update_layout(int width, int height)
   drawer.set_visible(compact);
   if (compact)
   {
-    docked_applications_width = applications.get_width();
+    docked_applications_width = container_paned.get_width() - center.get_width();
     // gtkmm 4.10 (Ubuntu 24.04) has no unset_end_child() helper.
     container_paned.property_end_child() = nullptr;
     drawer_panel.set_child(applications);
@@ -426,13 +437,14 @@ void MainWindow::update_layout(int width, int height)
     drawer_panel.unset_child();
     applications.set_size_request(204, -1);
     container_paned.set_end_child(applications);
-    // When restoring from a narrow window, size the dashboard from the new allocation.
-    if (docked_applications_width > 0 || !container_paned.property_position_set().get_value())
-    {
-      const int sidebar = docked_applications_width > 0 ? docked_applications_width : 244;
-      container_paned.set_position(std::max(390, width - main_paned.get_position() - sidebar - 2));
-    }
+    restore_applications_width(width);
   }
+}
+
+void MainWindow::restore_applications_width(int width)
+{
+  const int sidebar = docked_applications_width > 0 ? docked_applications_width : default_applications_width;
+  container_paned.set_position(std::max(390, width - main_paned.get_position() - sidebar - 1));
 }
 
 void MainWindow::build_cards()

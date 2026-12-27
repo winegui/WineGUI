@@ -21,6 +21,7 @@
 #pragma once
 
 #include "bottle_types.h"
+#include <array>
 #include <gtkmm.h>
 #include <map>
 
@@ -43,7 +44,7 @@ struct NewBottleStruct
  * \class BottleNewAssistant
  * \brief New Wine Bottle GTK Assistant class
  */
-class BottleNewAssistant : public Gtk::Assistant
+class BottleNewAssistant : public Gtk::Window
 {
 public:
   // Signals
@@ -51,60 +52,47 @@ public:
   sigc::signal<void(Gtk::Window*)> manage_runners;              /*!< Signal when the manage wine runners button is clicked */
 
   BottleNewAssistant();
-  virtual ~BottleNewAssistant();
 
-  NewBottleStruct get_result();
+  sigc::signal<void(const NewBottleStruct&)> create_requested;
   void bottle_created();
+  void creation_failed(const Glib::ustring& reason);
   void refresh_wine_runner_list();
 
-  // Child widgets
-  Gtk::Box vbox;
-  Gtk::Box vbox_runner;
-  Gtk::Box vbox2;
-  Gtk::Box vbox3;
-  Gtk::Box hbox_name;
-  Gtk::Box hbox_win;
-  Gtk::Box hbox_runner;
-  Gtk::Box hbox_audio;
-  Gtk::Box hbox_virtual_desktop;
-  Gtk::Label intro_label;
-  Gtk::Label name_label;
-  Gtk::Label windows_version_label;
-  Gtk::Label runner_intro_label;
-  Gtk::Label runner_label;
-  Gtk::Label additional_label;
-  Gtk::Label audio_driver_label;
-  Gtk::Label virtual_desktop_resolution_label;
-  Gtk::Label confirm_label;
-  Gtk::Label apply_label;
+private:
+  enum class Step
+  {
+    Runner,
+    Machine,
+    Settings,
+    Creating
+  };
+  Step step = Step::Runner;
+  std::array<Gtk::Label, 4> step_labels{Gtk::Label("1  Wine Runner"), Gtk::Label("2  Machine"), Gtk::Label("3  Settings"), Gtk::Label("4  Creating")};
+  Gtk::Stack pages;
+  std::array<Gtk::Box, 4> step_pages;
+  Gtk::Box actions{Gtk::Orientation::HORIZONTAL, 8};
+  Gtk::Button cancel_button{"Cancel"};
+  Gtk::Button back_button{"Back"};
+  Gtk::Button next_button{"Next"};
+  Gtk::Button manage_runners_button{"Manage…"};
+  Gtk::Label runner_notice{"This runner supports only 64-bit Windows machines."};
   Gtk::ComboBoxText windows_version_combobox;
   Gtk::ComboBoxText wine_runner_combobox;
   Gtk::ComboBoxText audio_driver_combobox;
-  Gtk::CheckButton virtual_desktop_check;
-  Gtk::CheckButton disable_gecko_mono_check;
+  Gtk::CheckButton virtual_desktop_check{"Enable Virtual Desktop Window"};
+  Gtk::CheckButton disable_gecko_mono_check{"Disable Gecko & Mono"};
   Gtk::Entry name_entry;
   Gtk::Entry virtual_desktop_resolution_entry;
-  Gtk::Button manage_runners_button;
-  Gtk::ProgressBar loading_bar;
+  Gtk::Spinner spinner;
+  std::map<Glib::ustring, bool> runner_supports_win32_;
 
-private:
-  sigc::connection timer_;                              /*!< Timer connection */
-  std::map<Glib::ustring, bool> runner_supports_win32_; /*!< Runner bin dir -> true when its supported backend can create win32 prefixes */
-
-  // Signal handlers
-  void on_assistant_apply();
-  void on_assistant_cancel();
-  void on_assistant_prepare(Gtk::Widget* widget);
-  void on_entry_changed();
-  void on_wine_runner_changed();
-  void on_virtual_desktop_toggle();
-  bool apply_changes_gradually();
-
-  // Member functions
-  void set_default_values();
+  void create_runner_page(Gtk::Box& page);
+  void create_machine_page(Gtk::Box& page);
+  void create_settings_page(Gtk::Box& page);
+  void create_progress_page(Gtk::Box& page);
+  void show_step(Step target);
+  void advance();
+  void reset();
   void refresh_windows_version_list();
-  void create_first_page();
-  void create_second_page();
-  void create_third_page();
-  void create_fourth_page();
+  NewBottleStruct get_result();
 };

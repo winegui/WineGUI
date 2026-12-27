@@ -20,6 +20,7 @@
  */
 #include "overflow_toolbar.h"
 #include <algorithm>
+#include <numeric>
 
 namespace
 {
@@ -78,9 +79,11 @@ void ToolbarButtonContent::set_large(bool large)
 class OverflowToolbar::LabelledButton : public Gtk::Button
 {
 public:
-  LabelledButton(const Glib::ustring& label, const Glib::ustring& icon, const Glib::ustring& action) : content_(label, icon)
+  LabelledButton(const Glib::ustring& label, const Glib::ustring& icon, const Glib::ustring& action, const Glib::ustring& tooltip)
+      : content_(label, icon)
   {
     set_action_name(action);
+    set_tooltip_text(tooltip);
     set_child(content_);
   }
 
@@ -93,9 +96,10 @@ private:
   ToolbarButtonContent content_;
 };
 
-Gtk::Button* OverflowToolbar::make_button(const Glib::ustring& label, const Glib::ustring& icon, const Glib::ustring& action)
+Gtk::Button*
+OverflowToolbar::make_button(const Glib::ustring& label, const Glib::ustring& icon, const Glib::ustring& action, const Glib::ustring& tooltip)
 {
-  return Gtk::make_managed<LabelledButton>(label, icon, action);
+  return Gtk::make_managed<LabelledButton>(label, icon, action, tooltip);
 }
 
 void OverflowToolbar::set_large_buttons(bool large)
@@ -119,17 +123,18 @@ void OverflowToolbar::set_left_aligned(bool left_aligned)
   queue_allocate();
 }
 
-void OverflowToolbar::add_button(const Glib::ustring& label, const Glib::ustring& icon, const Glib::ustring& action, unsigned priority)
+void OverflowToolbar::add_button(
+    const Glib::ustring& label, const Glib::ustring& icon, const Glib::ustring& action, unsigned priority, const Glib::ustring& tooltip)
 {
   auto compact = Gtk::make_managed<Gtk::Button>();
   compact->set_has_frame(false);
   compact->set_action_name(action);
   compact->set_icon_name(icon);
-  compact->set_tooltip_text(label);
-  auto full = Gtk::make_managed<LabelledButton>(label, icon, action);
+  compact->set_tooltip_text(tooltip);
+  auto full = Gtk::make_managed<LabelledButton>(label, icon, action, tooltip);
   full->set_has_frame(false);
   full->set_large(large_buttons_);
-  Command command{full, compact, make_button(label, icon, action), priority, separators_.size()};
+  Command command{full, compact, make_button(label, icon, action, tooltip), priority, separators_.size()};
   command.full->insert_before(*this, more_);
   command.compact->insert_before(*this, more_);
   command.menu_item->add_css_class("flat");
@@ -159,11 +164,12 @@ void OverflowToolbar::measure_vfunc(Gtk::Orientation axis, int, int& minimum, in
   minimum = extent(more_, axis);
   if (axis == Gtk::Orientation::HORIZONTAL)
   {
-    natural = 0;
-    for (const auto& command : commands_)
-      natural += (natural ? spacing() : 0) + extent(*command.full, axis);
-    for (auto separator : separators_)
-      natural += spacing() + extent(*separator, axis);
+    const int buttons =
+        std::accumulate(commands_.begin(), commands_.end(), 0, [axis](int sum, const Command& command) { return sum + extent(*command.full, axis); });
+    const int dividers = std::accumulate(separators_.begin(), separators_.end(), 0,
+                                         [axis](int sum, const Gtk::Separator* separator) { return sum + extent(*separator, axis); });
+    const int gaps = std::max(0, static_cast<int>(commands_.size() + separators_.size()) - 1);
+    natural = buttons + dividers + gaps * spacing();
     natural = std::max(minimum, natural);
   }
   else

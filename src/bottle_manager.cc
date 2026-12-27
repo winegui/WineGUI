@@ -35,6 +35,18 @@
 
 namespace
 {
+  // Machine folders are direct children of the configured storage directory.
+  std::string new_machine_path(const std::string& storage, const Glib::ustring& folder)
+  {
+    const auto& name = folder.raw();
+    if (name.find_first_not_of(" \t\n\r") == string::npos || name == "." || name == ".." || name.contains('/'))
+      throw std::runtime_error("Enter a folder name without a path.");
+    const auto path = std::filesystem::path(storage) / name;
+    if (std::filesystem::exists(std::filesystem::symlink_status(path)))
+      throw std::runtime_error("This folder already exists. Choose another folder name.");
+    return path.string();
+  }
+
   void prepare_geproton_support(const std::string& wine_bin_path)
   {
     if (!Helper::is_geproton_runner(wine_bin_path) || UmuLauncherManager::is_ready())
@@ -131,7 +143,7 @@ BottleManager::BottleManager(MainWindow& main_window)
   update_bottles_dispatcher_.connect(sigc::bind(sigc::mem_fun(*this, &BottleManager::update_config_and_bottles), "", false));
   write_log_dispatcher_.connect(sigc::mem_fun(*this, &BottleManager::write_log_to_file));
   error_message_winetricks_dispatcher_.connect(sigc::mem_fun(*this, &BottleManager::on_error_winetricks));
-  winetricks_finished_dispatcher_.connect(sigc::mem_fun(*this, &BottleManager::cleanup_install_update_winetricks_thread));
+  winetricks_finished_dispatcher_.connect(sigc::mem_fun(*this, &BottleManager::on_winetricks_ready));
   error_message_gpu_test_dispatcher_.connect(sigc::mem_fun(*this, &BottleManager::on_error_gpu_test));
   error_message_thread_dispatcher_.connect(sigc::mem_fun(*this, &BottleManager::on_error_thread));
 }
@@ -195,11 +207,26 @@ void BottleManager::cleanup_install_update_winetricks_thread()
   }
 }
 
+void BottleManager::on_winetricks_ready()
+{
+  cleanup_install_update_winetricks_thread();
+  for (const auto& prefix : deferred_winetricks_shortcuts_)
+  {
+    if (!Helper::dir_exists(prefix))
+      continue;
+    const auto [config, apps] = BottleConfigFile::read_config_file(prefix);
+    if (!Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix, true).empty())
+      main_window_.show_error_message("Could not update the Winetricks shortcut for " + config.name + ". Recreate the shortcut.");
+  }
+  deferred_winetricks_shortcuts_.clear();
+}
+
 /**
  * \brief Show error winetricks error messages to the main window
  */
 void BottleManager::on_error_winetricks()
 {
+  deferred_winetricks_shortcuts_.clear();
   this->cleanup_install_update_winetricks_thread();
 
   {
@@ -294,13 +321,7 @@ void BottleManager::update_config_and_bottles(const Glib::ustring& select_bottle
   // Set/update main window with the latest general config data
   main_window_.set_general_config(config_data);
 
-  bool try_to_restore = !is_startup && active_bottle_ != nullptr;
-  if (try_to_restore)
-  {
-    previous_active_bottle_index_ = active_bottle_->get_index();
-    // Save the current bottle list size
-    previous_bottles_list_size_ = bottles_.size();
-  }
+  const auto previous = !is_startup && active_bottle_ ? active_bottle_->identity() : MachineIdentity{};
 
   // Clear references before destroying the rows, including on a failed refresh.
   if (!bottles_.empty())
@@ -341,40 +362,17 @@ void BottleManager::update_config_and_bottles(const Glib::ustring& select_bottle
       // Update main Window
       main_window_.set_wine_bottles(bottles_);
 
-      // Is select_bottle_name set?
+      // Never restore by index. Inserts, removals and renames all change row positions.
+      auto selected = bottles_.end();
       if (!select_bottle_name.empty())
+        selected = std::ranges::find_if(bottles_, [&](const BottleItem& item) { return item.name() == select_bottle_name; });
+      else if (!previous.prefix.empty())
       {
-        // Check if there is a bottle with the same name and select as active bottle
-        auto it = std::find_if(bottles_.begin(), bottles_.end(),
-                               [&select_bottle_name](const BottleItem& bottle) { return bottle.name().compare(select_bottle_name) == 0; });
-        if (it != bottles_.end())
-        {
-          main_window_.select_row_bottle(*it);
-          active_bottle_ = &(*it);
-        }
+        selected = std::ranges::find_if(bottles_, [&](const BottleItem& item) { return item.identity() == previous; });
+        if (selected == bottles_.end() && !previous.machine_id.empty())
+          selected = std::ranges::find_if(bottles_, [&](const BottleItem& item) { return item.library.machine_id == previous.machine_id; });
       }
-      // Is try_to_restore boolean true?
-      // And: Is the bottle list size the same?
-      // And: Is the previous index not bigger than the list size?
-      else if (try_to_restore && (bottles_.size() == previous_bottles_list_size_) && ((size_t)previous_active_bottle_index_ < bottles_.size()))
-      {
-        // Let's reset the previous state!
-        auto front = bottles_.begin();
-        std::advance(front, previous_active_bottle_index_);
-        main_window_.select_row_bottle(*front);
-        // Set active bottle at the previous index
-        active_bottle_ = &(*front);
-      }
-      else
-      {
-        // Default behaviour: Bottle list is changed, let's set the first bottle in the detailed info panel.
-        // begin() gives us an iterator with the first element
-        auto first = bottles_.begin();
-        // The dashboard has other focusable controls before the list in GTK4.
-        main_window_.select_row_bottle(*first);
-        // Set active bottle at the first
-        active_bottle_ = &(*first);
-      }
+      main_window_.select_row_bottle(selected == bottles_.end() ? bottles_.front() : *selected);
     }
     else
     {
@@ -415,165 +413,56 @@ void BottleManager::new_bottle(SignalController* caller,
                                BottleTypes::AudioDriver audio,
                                const Glib::ustring& wine_bin_path)
 {
-  // New bottles always use the plain "wine" binary (it creates both 32-bit and 64-bit prefixes).
-  // The wine64 binary is a per-bottle opt-in the user can enable afterwards in the Edit window.
-  if (wine_bin_path.empty())
-  {
-    // First check if wine is installed
-    int wineStatus = Helper::determine_wine_executable();
-    if (wineStatus == -1)
-    {
-      {
-        std::lock_guard<std::mutex> lock(error_message_mutex_);
-        error_message_ = "Could not find wine binary. Please install Wine on your machine and try again.";
-      }
-      caller->signal_error_message_during_create();
-      return; // Stop thread prematurely
-    }
-  }
-  else
-  {
-    if (Helper::is_geproton_runner(wine_bin_path))
-    {
-      try
-      {
-        prepare_geproton_support(wine_bin_path);
-      }
-      catch (const std::runtime_error& error)
-      {
-        {
-          std::lock_guard<std::mutex> lock(error_message_mutex_);
-          error_message_ = error.what();
-        }
-        caller->signal_error_message_during_create();
-        return;
-      }
-    }
-    // A regular custom Wine runner must provide a unified wine binary.
-    else if (!Helper::file_exists(Helper::get_wine_executable_location(false, wine_bin_path)))
-    {
-      {
-        std::lock_guard<std::mutex> lock(error_message_mutex_);
-        error_message_ = "Could not find the wine binary of the selected Wine runner:\n" + wine_bin_path +
-                         "\n\nIs the Wine runner still installed? Please, check the Wine Runners window.";
-      }
-      caller->signal_error_message_during_create();
-      return; // Stop thread prematurely
-    }
-  }
-
-  // Build prefix
-  // Name of the bottle we be used as folder name as well
-  std::vector<string> dirs{bottle_location_, name};
-  string prefix_path = Glib::build_path(G_DIR_SEPARATOR_S, dirs);
-  bool bottle_created = false;
-
-  // Check if prefix_path already exists, if so, abort and show error message
-  if (Helper::dir_exists(prefix_path))
-  {
-    {
-      std::lock_guard<std::mutex> lock(error_message_mutex_);
-      error_message_ = "A Wine bottle with the same name already exists. Try another name.";
-    }
-    caller->signal_error_message_during_create();
-    return; // Stop thread prematurely
-  }
-
   try
   {
-    // Now create a new Wine Bottle (always via the plain wine binary; use_wine64 defaults to false)
-    Helper::create_wine_bottle(false, prefix_path, bit, disable_gecko_mono, wine_bin_path);
-    if (bit == BottleTypes::Bit::win64 && Helper::is_geproton_runner(wine_bin_path))
+    const auto prefix_path = new_machine_path(bottle_location_, name);
+    if (wine_bin_path.empty())
     {
-      const auto proton_root = Helper::find_geproton_root(wine_bin_path);
-      std::ofstream marker(geproton_runtime_marker(prefix_path), std::ios::trunc);
-      marker << proton_root.value() << '\n';
+      if (Helper::determine_wine_executable() == -1)
+        throw std::runtime_error("Could not find Wine. Install Wine and try again.");
     }
-    // Create default Bottle config data struct
-    BottleConfigData bottle_config = BottleConfigFile::get_default_config(prefix_path);
-    bottle_config.name = name;
-    bottle_config.wine_bin_path = wine_bin_path;
-    // Create empty custom app list
-    std::map<int, ApplicationData> app_list;
-    // Next, write the WineGUI bottle config file
-    if (!BottleConfigFile::write_config_file(prefix_path, bottle_config, app_list))
-    {
-      // TODO: Maybe a warning message to the user?
-      // No critical failure, only log an error to console.
-      std::cout << "Error: Could not write bottle config file." << std::endl;
-    }
-    bottle_created = true;
+    else if (Helper::is_geproton_runner(wine_bin_path))
+      prepare_geproton_support(wine_bin_path);
+    else if (!Helper::file_exists(Helper::get_wine_executable_location(false, wine_bin_path)))
+      throw std::runtime_error("Could not find the selected Wine runner. Check that it is still installed.");
+
+    Helper::initialize_machine_folder(
+        prefix_path,
+        [&]
+        {
+          // The plain wine binary supports both architectures. wine64 is an Edit option.
+          Helper::create_wine_bottle(false, prefix_path, bit, disable_gecko_mono, wine_bin_path);
+          if (bit == BottleTypes::Bit::win64 && Helper::is_geproton_runner(wine_bin_path))
+          {
+            std::ofstream marker(geproton_runtime_marker(prefix_path), std::ios::trunc);
+            marker << Helper::find_geproton_root(wine_bin_path).value() << '\n';
+          }
+
+          Helper::set_windows_version(prefix_path, windows_version, false, wine_bin_path);
+          if (!virtual_desktop_resolution.empty())
+            Helper::set_virtual_desktop(prefix_path, virtual_desktop_resolution, false, wine_bin_path);
+          if (audio != WineDefaults::AudioDriver)
+            Helper::set_audio_driver(prefix_path, audio, false, wine_bin_path);
+
+          auto config = BottleConfigFile::get_default_config(prefix_path);
+          config.name = name;
+          config.wine_bin_path = wine_bin_path;
+          if (!BottleConfigFile::write_config_file(prefix_path, config, {}))
+            throw std::runtime_error("Could not save the machine configuration.");
+        },
+        wine_bin_path.raw());
+
+    Helper::wait_until_wineserver_is_terminated(prefix_path, wine_bin_path);
   }
-  catch (const std::runtime_error& error)
+  catch (const std::exception& error)
   {
     {
       std::lock_guard<std::mutex> lock(error_message_mutex_);
-      error_message_ = ("Something went wrong during creation of a new Windows machine!\n" + Glib::ustring(error.what()));
+      error_message_ = error.what();
     }
     caller->signal_error_message_during_create();
-    return; // Stop thread prematurely
+    return;
   }
-
-  // Continue with additional settings
-  if (bottle_created)
-  {
-    // Always set the Windows Version (we do not know which Wine version the user is using)
-    // Only change Windows OS when NOT default
-    try
-    {
-      Helper::set_windows_version(prefix_path, windows_version, false, wine_bin_path);
-    }
-    catch (const std::runtime_error& error)
-    {
-      {
-        std::lock_guard<std::mutex> lock(error_message_mutex_);
-        error_message_ = ("Something went wrong during setting another Windows version.\n" + Glib::ustring(error.what()));
-      }
-      caller->signal_error_message_during_create();
-      return; // Stop thread prematurely
-    }
-
-    // Only if virtual desktop is not empty, enable it
-    if (!virtual_desktop_resolution.empty())
-    {
-      try
-      {
-        Helper::set_virtual_desktop(prefix_path, virtual_desktop_resolution, false, wine_bin_path);
-      }
-      catch (const std::runtime_error& error)
-      {
-        {
-          std::lock_guard<std::mutex> lock(error_message_mutex_);
-          error_message_ = ("Something went wrong during enabling virtual desktop mode.\n" + Glib::ustring(error.what()));
-        }
-        caller->signal_error_message_during_create();
-        return; // Stop thread prematurely
-      }
-    }
-
-    // Only if Audio driver is not default, change it
-    if (audio != WineDefaults::AudioDriver)
-    {
-      try
-      {
-        Helper::set_audio_driver(prefix_path, audio, false, wine_bin_path);
-      }
-      catch (const std::runtime_error& error)
-      {
-        {
-          std::lock_guard<std::mutex> lock(error_message_mutex_);
-          error_message_ = ("Something went wrong during setting another audio driver.\n" + Glib::ustring(error.what()));
-        }
-        caller->signal_error_message_during_create();
-        return; // Stop thread prematurely
-      }
-    }
-  }
-
-  // Wait until wineserver terminates
-  Helper::wait_until_wineserver_is_terminated(prefix_path, wine_bin_path);
-
-  // Trigger done signal, which will eventually use a Glib dispatcher to signal back to the GUI thread
   caller->signal_bottle_created();
 }
 
@@ -584,7 +473,7 @@ void BottleManager::new_bottle(SignalController* caller,
  * \param[in] folder_name                 Bottle Folder Name
  * \param[in] description                 Description text
  * \param[in] windows_version             Windows OS version
- * \param[in] virtual_desktop_resolution  Virtual desktop resolution (empty if disabled)ze
+ * \param[in] virtual_desktop_resolution  Virtual desktop resolution (empty if disabled)
  * \param[in] audio                       Audio Driver type
  * \param[in] is_debug_logging            Enable/disable debug logging to disk
  * \param[in] debug_log_level             Bottle Debug Log Level
@@ -593,7 +482,7 @@ void BottleManager::new_bottle(SignalController* caller,
  * \param[in] enable_mangohud             Enable/disable the MangoHud overlay (MANGOHUD environment variable)
  */
 void BottleManager::update_bottle(SignalController* caller,
-                                  const Glib::ustring& target_prefix,
+                                  const MachineIdentity& target,
                                   const Glib::ustring& name,
                                   const Glib::ustring& folder_name,
                                   const Glib::ustring& wine_bin_path,
@@ -611,21 +500,32 @@ void BottleManager::update_bottle(SignalController* caller,
 {
   try
   {
-    if (!target_prefix.empty())
+    if (!target.prefix.empty())
     {
-      const string prefix_path = target_prefix;
+      const auto verify_target = [&target]()
+      {
+        if (!BottleConfigFile::matches_machine(target))
+          throw std::runtime_error("The original machine is no longer available. Refresh and reopen Edit Machine.");
+      };
+      verify_target();
+      const string& prefix_path = target.prefix;
       string final_prefix_path = prefix_path;
 
       bool need_update_bottle_config_file = false;
       BottleConfigData bottle_config;
       std::map<int, ApplicationData> app_list; // App list is never dirty, so no need to check
       std::tie(bottle_config, app_list) = BottleConfigFile::read_config_file(prefix_path);
+      if (!bottle_config.load_error.empty())
+        throw std::runtime_error(bottle_config.load_error);
+      if (bottle_config.library.machine_id != target.machine_id)
+        throw std::runtime_error("The machine changed while saving. Refresh and reopen Edit Machine.");
       const BottleConfigData previous_config = bottle_config;
       const string old_bottle_name = previous_config.name;
       const auto previous_windows = std::get<1>(Helper::get_bottle_status_and_windows_version(prefix_path));
       const string previous_desktop = Helper::get_virtual_desktop(prefix_path);
       const auto previous_audio = Helper::get_audio_driver(prefix_path);
       const bool folder_name_changed = Helper::get_folder_name(prefix_path).compare(folder_name) != 0;
+      const string new_prefix_path = folder_name_changed ? new_machine_path(bottle_location_, folder_name) : prefix_path;
       const bool runner_changed = previous_config.wine_bin_path != wine_bin_path.raw() || previous_config.use_wine64 != use_wine64;
       const bool prefix_mutation_requested = runner_changed || previous_windows != windows_version ||
                                              previous_desktop.compare(virtual_desktop_resolution) != 0 || previous_audio != audio ||
@@ -719,6 +619,8 @@ void BottleManager::update_bottle(SignalController* caller,
       sync_hud_env_var("GALLIUM_HUD", enable_gallium_hud, "fps,GPU-load,VRAM-usage,draw-calls");
       sync_hud_env_var("MANGOHUD", enable_mangohud, "1");
 
+      // The runner checks above can wait for wineserver. Recheck before writing.
+      verify_target();
       if (need_update_bottle_config_file)
       {
         if (!BottleConfigFile::write_config_file(prefix_path, bottle_config, app_list))
@@ -817,22 +719,15 @@ void BottleManager::update_bottle(SignalController* caller,
           caller->signal_error_message_during_update();
           return;
         }
-        // Build new prefix
-        std::vector<string> dirs{bottle_location_, folder_name};
-        string new_prefix_path = Glib::build_path(G_DIR_SEPARATOR_S, dirs);
-        try
+        verify_target();
+        Helper::rename_wine_bottle_folder(prefix_path, new_prefix_path);
+        final_prefix_path = new_prefix_path;
+        // Persist the new commands before the next refresh looks up the application IDs.
+        if (Helper::rebase_application_commands(app_list, prefix_path, final_prefix_path) &&
+            !BottleConfigFile::write_config_file(final_prefix_path, bottle_config, app_list))
         {
-          Helper::rename_wine_bottle_folder(prefix_path, new_prefix_path);
-          final_prefix_path = new_prefix_path;
-        }
-        catch (const std::runtime_error& error)
-        {
-          {
-            std::lock_guard<std::mutex> lock(error_message_mutex_);
-            error_message_ = ("Something went wrong during during changing the folder name.\n" + Glib::ustring(error.what()));
-          }
-          caller->signal_error_message_during_update();
-          return; // Stop thread prematurely
+          Helper::rename_wine_bottle_folder(final_prefix_path, prefix_path);
+          throw std::runtime_error("Could not save the updated application paths. The original folder name was restored.");
         }
       }
 
@@ -889,55 +784,39 @@ void BottleManager::clone_bottle(SignalController* caller,
                                  const Glib::ustring& description,
                                  const Glib::ustring& wine_bin_path)
 {
-  if (active_bottle_ != nullptr)
+  try
   {
-    string orginal_prefix_path = active_bottle_->wine_location();
+    if (!active_bottle_)
+      throw std::runtime_error("Select a machine to clone.");
+    if (name.raw().find_first_not_of(" \t\n\r") == string::npos)
+      throw std::runtime_error("Enter a name for the copy.");
 
-    // First do a clone of the bottle, using the new folder name as new prefix
-    std::vector<string> dirs{bottle_location_, folder_name};
-    string clone_prefix_path = Glib::build_path(G_DIR_SEPARATOR_S, dirs);
-    try
-    {
-      Helper::copy_wine_bottle_folder(orginal_prefix_path, clone_prefix_path);
-    }
-    catch (const std::runtime_error& error)
-    {
-      {
-        std::lock_guard<std::mutex> lock(error_message_mutex_);
-        error_message_ = ("Something went wrong during during the clone.\n" + Glib::ustring(error.what()));
-      }
-      caller->signal_error_message_during_clone();
-      return; // Stop thread prematurely
-    }
-
-    // Now we update the cloned Wine Bottle config file
-    BottleConfigData bottle_config;
-    std::map<int, ApplicationData> app_list; // App list is never dirty, so no need to check
-    std::tie(bottle_config, app_list) = BottleConfigFile::read_config_file(clone_prefix_path);
-
-    // Set new cloned name, description, and wine binary path
-    bottle_config.name = name;
-    bottle_config.description = description;
-    bottle_config.wine_bin_path = wine_bin_path;
-    if (!BottleConfigFile::write_config_file(clone_prefix_path, bottle_config, app_list))
-    {
-      std::cout << "Error: Could not update bottle cloned config file." << std::endl;
-      {
-        std::lock_guard<std::mutex> lock(error_message_mutex_);
-        error_message_ = "Could not update new bottle cloned configuration file.";
-      }
-      caller->signal_error_message_during_clone();
-      return; // Stop thread prematurely
-    }
+    const string source = active_bottle_->wine_location();
+    const string destination = new_machine_path(bottle_location_, folder_name);
+    Helper::copy_wine_bottle_folder(source, destination,
+                                    [&]
+                                    {
+                                      auto [config, apps] = BottleConfigFile::read_config_file(destination);
+                                      if (!config.load_error.empty())
+                                        throw std::runtime_error(config.load_error);
+                                      // The copy is not complete until its history is independent of the source.
+                                      config.library.machine_id = BottleConfigFile::new_id();
+                                      config.name = name;
+                                      config.description = description;
+                                      config.wine_bin_path = wine_bin_path;
+                                      Helper::rebase_application_commands(apps, source, destination);
+                                      if (!BottleConfigFile::write_config_file(destination, config, apps))
+                                        throw std::runtime_error("Could not save the cloned machine configuration.");
+                                    });
   }
-  else
+  catch (const std::exception& error)
   {
     {
       std::lock_guard<std::mutex> lock(error_message_mutex_);
-      error_message_ = "No current Windows Machine was set? Unable to clone.";
+      error_message_ = error.what();
     }
     caller->signal_error_message_during_clone();
-    return; // Stop thread prematurely
+    return;
   }
 
   // Trigger done signal
@@ -961,14 +840,23 @@ void BottleManager::delete_bottle(Gtk::Window* parent)
                                       "?\n\n<i>Note:</i> This action cannot be undone!";
       auto dialog = main_window_.show_question_dialog(parent, confirm_message, true);
       dialog->signal_response.connect(
-          [this, prefix_path](DialogWindow::ResponseType result)
+          [this, target = active_bottle_->identity()](DialogWindow::ResponseType result)
           {
             if (result == DialogWindow::ResponseType::YES)
             {
-              // Signal that bottle is removed (which only closes the edit window)
+              // The response runs after delete_bottle() has returned.
+              try
+              {
+                if (!target.machine_id.empty() && !BottleConfigFile::matches_machine(target))
+                  throw std::runtime_error("The machine changed while awaiting confirmation. Nothing was deleted.");
+                Helper::remove_wine_bottle(target.prefix);
+              }
+              catch (const std::runtime_error& error)
+              {
+                main_window_.show_error_message(error.what());
+                return;
+              }
               bottle_removed.emit();
-              // Remove the actual bottle
-              Helper::remove_wine_bottle(prefix_path);
               // Update the config and bottles listing
               this->update_config_and_bottles("", false);
             }
@@ -1065,7 +953,7 @@ void BottleManager::run_executable(string program, bool is_msi_file = false)
  * \brief Run a program in Wine (using the active selected bottle)
  * \param[in] program Program name you want to run/start
  */
-void BottleManager::run_program(string program, string key)
+void BottleManager::run_program(string program, const string& key)
 {
   if (is_bottle_not_null())
   {
@@ -2204,7 +2092,8 @@ std::list<BottleItem> BottleManager::create_wine_bottles(const std::vector<strin
     BottleConfigData bottle_config;
     std::map<int, ApplicationData> bottle_app_list;
     std::tie(bottle_config, bottle_app_list) = BottleConfigFile::read_config_file(prefix);
-    const auto shortcut_failures = Helper::refresh_managed_shortcuts(bottle_config.name, prefix, bottle_config, bottle_app_list, prefix, true);
+    const auto shortcut_failures = Helper::refresh_managed_shortcuts(bottle_config.name, prefix, bottle_config, bottle_app_list, prefix, true,
+                                                                     thread_install_update_winetricks_ ? &deferred_winetricks_shortcuts_ : nullptr);
     if (!shortcut_failures.empty())
     {
       string message = "WineGUI could not repair these managed shortcuts. Repair the selected runner or recreate the shortcuts:";
@@ -2277,13 +2166,16 @@ std::list<BottleItem> BottleManager::create_wine_bottles(const std::vector<strin
     Glib::ustring wine_bin_path_u(bottle_config.wine_bin_path);
     Glib::ustring description(bottle_config.description);
     Glib::ustring prefix_path(prefix);
-    Glib::ustring wine_version = get_wine_version(prefix, bottle_config.wine_bin_path, bottle_config.use_wine64);
+    Glib::ustring wine_version =
+        bottle_config.load_error.empty() ? get_wine_version(prefix, bottle_config.wine_bin_path, bottle_config.use_wine64) : "?";
     // Informational only: whether the system Wine provides a separate wine64 binary. The actual binary
     // selection is driven by the per-bottle use_wine64 opt-in (default: the unified wine binary).
     bool is_bottle_wine64_bit = bottle_config.wine_bin_path.empty() ? is_wine64_bit_ : true;
     BottleItem bottle(name, folder_name, wine_bin_path_u, description, status, windows, bit, wine_version, is_bottle_wine64_bit, prefix_path,
                       c_drive_location, last_time_wine_updated, audio_driver, virtual_desktop, bottle_config.logging_enabled,
                       bottle_config.debug_log_level, bottle_config.use_wine64, bottle_config.cpu_core_limit, bottle_config.env_vars, bottle_app_list);
+    bottle.library = std::move(bottle_config.library);
+    bottle.config_error = bottle_config.load_error;
     bottles.emplace_back(bottle);
   }
   return bottles;

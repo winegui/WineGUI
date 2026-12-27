@@ -124,7 +124,11 @@ public:
       bool wine_64_bit, const string& prefix_path, BottleTypes::Bit bit, const bool disable_gecko_mono = false, const string& wine_bin_path = "");
   static void remove_wine_bottle(const string& prefix_path);
   static void rename_wine_bottle_folder(const string& current_prefix_path, const string& new_prefix_path);
-  static void copy_wine_bottle_folder(const string& source_prefix_path, const string& destination_prefix_path);
+  static bool rebase_application_commands(std::map<int, ApplicationData>& apps, const string& old_prefix, const string& new_prefix);
+  static void
+  initialize_machine_folder(const string& path, const std::function<void()>& initialize, const std::optional<string>& wine_bin_path = std::nullopt);
+  static void
+  copy_wine_bottle_folder(const string& source_prefix_path, const string& destination_prefix_path, const std::function<void()>& finish_copy = {});
   static string get_folder_name(const string& prefix_path);
   static BottleTypes::Bit get_windows_bitness(const string& prefix_path);
   static bool is_wine_prefix_initialized(const string& prefix_path);
@@ -175,13 +179,15 @@ public:
                                   const string& bottle_name = "",
                                   bool make_executable = false,
                                   const string& bottle_path = "",
-                                  const string& application_command = "");
+                                  const string& application_command = "",
+                                  const string& application_id = "");
   static vector<string> refresh_managed_shortcuts(const string& old_bottle_name,
                                                   const string& old_prefix_path,
                                                   const BottleConfigData& bottle_config,
                                                   const std::map<int, ApplicationData>& app_list,
                                                   const string& new_prefix_path,
-                                                  bool managed_only = false);
+                                                  bool managed_only = false,
+                                                  std::set<string>* deferred_winetricks = nullptr);
   static string to_filename_part(const string& input);
   static void invalidate_reg_cache();
   static void invalidate_reg_cache(const string& prefix_path);

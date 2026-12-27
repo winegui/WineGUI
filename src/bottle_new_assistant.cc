@@ -20,230 +20,241 @@
  */
 #include "bottle_new_assistant.h"
 #include "bottle_types.h"
+#include "machine_form.h"
+#include "window_keys.h"
 #include "wine_defaults.h"
 #include "wine_runner_manager.h"
 
-#define LOADING_PAGE_INDEX 3 /*!< The loading page, 4th page (3 when start counting from zero) */
-
-/**
- * \brief Constructor
- */
-BottleNewAssistant::BottleNewAssistant()
-    : vbox(Gtk::Orientation::VERTICAL, 4),
-      vbox_runner(Gtk::Orientation::VERTICAL, 4),
-      vbox2(Gtk::Orientation::VERTICAL, 4),
-      vbox3(Gtk::Orientation::VERTICAL, 4),
-      hbox_name(Gtk::Orientation::HORIZONTAL, 12),
-      hbox_win(Gtk::Orientation::HORIZONTAL, 12),
-      hbox_runner(Gtk::Orientation::HORIZONTAL, 12),
-      name_label("Name:"),
-      windows_version_label("Windows Version:"),
-      runner_label("Wine Runner:"),
-      audio_driver_label("Audio Driver:"),
-      virtual_desktop_resolution_label("Window Resolution:"),
-      confirm_label("Confirmation page"),
-      virtual_desktop_check("Enable Virtual Desktop Window"),
-      disable_gecko_mono_check("Disable Gecko & Mono"),
-      manage_runners_button("Manage runners...")
+namespace
 {
-  set_default_size(640, 400);
-  // Only focus on assistant, disable interaction with other windows in app
+  Gtk::Label& wrapped_label(const Glib::ustring& text)
+  {
+    auto* label = Gtk::make_managed<Gtk::Label>(text);
+    label->set_wrap(true);
+    label->set_xalign(0);
+    return *label;
+  }
+
+  Gtk::Grid& add_form(Gtk::Box& page, const Glib::ustring& title, const Glib::ustring& hint)
+  {
+    auto& heading = wrapped_label(title);
+    heading.set_markup("<big><b>" + Glib::Markup::escape_text(title) + "</b></big>");
+    page.append(heading);
+    page.append(wrapped_label(hint));
+
+    auto* grid = Gtk::make_managed<Gtk::Grid>();
+    grid->set_margin_top(8);
+    grid->set_column_spacing(12);
+    grid->set_row_spacing(8);
+    page.append(*grid);
+    return *grid;
+  }
+
+  Gtk::Label& add_field(Gtk::Grid& page, int row, const Glib::ustring& text, Gtk::Widget& field)
+  {
+    auto* label = Gtk::make_managed<Gtk::Label>(text);
+    label->set_halign(Gtk::Align::END);
+    label->set_mnemonic_widget(field);
+    field.set_hexpand(true);
+    page.attach(*label, 0, row);
+    page.attach(field, 1, row);
+    return *label;
+  }
+} // namespace
+
+BottleNewAssistant::BottleNewAssistant()
+{
+  set_title("Create a New Machine");
+  set_default_size(600, 360);
   set_modal(true);
+  WindowKeys::close_on_escape(*this);
 
-  vbox.set_margin(8);
-  vbox.set_hexpand(true);
-  vbox.set_vexpand(true);
-  vbox_runner.set_margin(8);
-  vbox_runner.set_hexpand(true);
-  vbox_runner.set_vexpand(true);
-  vbox2.set_margin(8);
-  vbox2.set_hexpand(true);
-  vbox2.set_vexpand(true);
-  vbox3.set_margin(8);
-  vbox3.set_hexpand(true);
-  vbox3.set_vexpand(true);
-  vbox3.set_halign(Gtk::Align::CENTER);
-  vbox3.set_valign(Gtk::Align::CENTER);
+  auto* layout = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 16);
+  layout->set_margin(16);
+  set_child(*layout);
 
-  // Create pages (the Wine runner is chosen first, because it constrains which Windows versions are valid)
-  create_first_page();
-  create_second_page();
-  create_third_page();
-  create_fourth_page();
+  auto* steps = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+  for (unsigned i = 0; i < step_labels.size(); ++i)
+  {
+    if (i != 0)
+    {
+      auto* line = Gtk::make_managed<Gtk::Separator>(Gtk::Orientation::HORIZONTAL);
+      line->set_hexpand(true);
+      line->set_valign(Gtk::Align::CENTER);
+      steps->append(*line);
+    }
+    steps->append(step_labels[i]);
+    step_pages[i].set_orientation(Gtk::Orientation::VERTICAL);
+    step_pages[i].set_spacing(8);
+    pages.add(step_pages[i]);
+  }
+  layout->append(*steps);
+  layout->append(*Gtk::make_managed<Gtk::Separator>());
 
-  // Initial set defaults
-  set_default_values();
+  pages.set_vexpand(true);
+  pages.set_transition_type(Gtk::StackTransitionType::SLIDE_LEFT_RIGHT);
+  pages.set_transition_duration(160);
+  layout->append(pages);
+  create_runner_page(step_pages[0]);
+  create_machine_page(step_pages[1]);
+  create_settings_page(step_pages[2]);
+  create_progress_page(step_pages[3]);
 
-  signal_apply().connect(sigc::mem_fun(*this, &BottleNewAssistant::on_assistant_apply));
-  signal_cancel().connect(sigc::mem_fun(*this, &BottleNewAssistant::on_assistant_cancel));
-  signal_prepare().connect(sigc::mem_fun(*this, &BottleNewAssistant::on_assistant_prepare));
-  // Hide window instead of destroy
+  actions.append(cancel_button);
+  cancel_button.set_hexpand(true);
+  cancel_button.set_halign(Gtk::Align::START);
+  actions.append(back_button);
+  actions.append(next_button);
+  layout->append(actions);
+
+  next_button.signal_clicked().connect(sigc::mem_fun(*this, &BottleNewAssistant::advance));
+  back_button.signal_clicked().connect([this] { show_step(step == Step::Settings ? Step::Machine : Step::Runner); });
+  cancel_button.signal_clicked().connect([this] { close(); });
   signal_close_request().connect(
-      [this]() -> bool
+      [this]
       {
-        set_visible(false);
-        set_default_values();
-        // Move to first page
-        set_current_page(0);
-        return true; // stop default destroy
+        if (step != Step::Creating)
+          reset();
+        return true;
       },
       false);
+
+  refresh_wine_runner_list();
+  reset();
 }
 
-/**
- * \brief Destructor
- */
-BottleNewAssistant::~BottleNewAssistant()
+void BottleNewAssistant::create_runner_page(Gtk::Box& page)
 {
+  auto& grid = add_form(page, "Choose a Wine runner", "Use System Wine or select Manage to download another Wine build.");
+  MachineForm::configure_runner(wine_runner_combobox);
+  add_field(grid, 0, "Wine Runner:", wine_runner_combobox);
+  grid.attach(manage_runners_button, 2, 0);
+  runner_notice.set_wrap(true);
+  runner_notice.set_xalign(0);
+  grid.attach(runner_notice, 1, 1, 2);
+
+  wine_runner_combobox.signal_changed().connect(sigc::mem_fun(*this, &BottleNewAssistant::refresh_windows_version_list));
+  manage_runners_button.signal_clicked().connect(sigc::bind(manage_runners, this));
 }
 
-/**
- * \brief Set default values of all input fields from the wizard,
- * so even after the second time, all values are correctly reset.
- */
-void BottleNewAssistant::set_default_values()
+void BottleNewAssistant::create_machine_page(Gtk::Box& page)
 {
-  apply_label.set_text("Please wait, changes are getting applied.");
+  auto& grid = add_form(page, "Name your machine", "Choose the Windows version your application needs.");
+  add_field(grid, 0, "Name:", name_entry);
+  add_field(grid, 1, "Windows Version:", windows_version_combobox);
+  name_entry.set_activates_default(true);
+  name_entry.signal_changed().connect(
+      [this]
+      {
+        if (step == Step::Machine)
+          next_button.set_sensitive(name_entry.get_text_length() != 0);
+      });
+}
+
+void BottleNewAssistant::create_settings_page(Gtk::Box& page)
+{
+  auto& grid = add_form(page, "Machine settings", "Most applications work with the default settings.");
+  for (int i = BottleTypes::AudioDriverStart; i < BottleTypes::AudioDriverEnd; i++)
+    audio_driver_combobox.append(std::to_string(i), BottleTypes::to_string(BottleTypes::AudioDriver(i)));
+
+  add_field(grid, 0, "Audio Driver:", audio_driver_combobox);
+  grid.attach(virtual_desktop_check, 1, 1);
+  auto& resolution = add_field(grid, 2, "Window Resolution:", virtual_desktop_resolution_entry);
+  grid.attach(disable_gecko_mono_check, 1, 3);
+
+  auto update_resolution = [this, &resolution]
+  {
+    const bool enabled = virtual_desktop_check.get_active();
+    resolution.set_sensitive(enabled);
+    virtual_desktop_resolution_entry.set_sensitive(enabled);
+  };
+  virtual_desktop_check.signal_toggled().connect(update_resolution);
+  update_resolution();
+}
+
+void BottleNewAssistant::create_progress_page(Gtk::Box& page)
+{
+  page.set_valign(Gtk::Align::CENTER);
+  spinner.set_size_request(32, 32);
+  spinner.set_halign(Gtk::Align::CENTER);
+  page.append(spinner);
+  page.append(*Gtk::make_managed<Gtk::Label>("Creating your machine…"));
+}
+
+void BottleNewAssistant::show_step(Step target)
+{
+  step = target;
+  const auto index = static_cast<unsigned>(step);
+  for (unsigned i = 0; i < step_labels.size(); ++i)
+  {
+    auto& label = step_labels[i];
+    if (i == index)
+    {
+      label.add_css_class("heading");
+      label.remove_css_class("dim-label");
+    }
+    else
+    {
+      label.remove_css_class("heading");
+      label.add_css_class("dim-label");
+    }
+  }
+
+  pages.set_visible_child(step_pages[index]);
+  const bool creating = step == Step::Creating;
+  actions.set_visible(!creating);
+  set_deletable(!creating);
+  if (creating)
+  {
+    unset_default_widget();
+    spinner.start();
+    return;
+  }
+
+  back_button.set_visible(step != Step::Runner);
+  next_button.set_label(step == Step::Settings ? "Create" : "Next");
+  next_button.set_sensitive(step != Step::Machine || name_entry.get_text_length() != 0);
+  set_default_widget(next_button);
+  if (step == Step::Machine)
+    name_entry.grab_focus();
+  else if (step == Step::Runner)
+    wine_runner_combobox.grab_focus();
+  else
+    audio_driver_combobox.grab_focus();
+}
+
+void BottleNewAssistant::advance()
+{
+  switch (step)
+  {
+  case Step::Runner:
+    show_step(Step::Machine);
+    break;
+  case Step::Machine:
+    if (name_entry.get_text_length() != 0)
+      show_step(Step::Settings);
+    break;
+  case Step::Settings:
+    show_step(Step::Creating);
+    create_requested.emit(get_result());
+    break;
+  case Step::Creating:
+    break;
+  }
+}
+
+void BottleNewAssistant::reset()
+{
+  set_visible(false);
+  spinner.stop();
   name_entry.set_text("");
-  // Reset to System Wine first: this re-filters the Windows version list to the full 32 & 64-bit set,
-  // then select the default Windows version within that (repopulated) list.
   wine_runner_combobox.set_active_id("system");
-  refresh_windows_version_list();
   windows_version_combobox.set_active_id(std::to_string(BottleTypes::DefaultBottleIndex));
   audio_driver_combobox.set_active_id(std::to_string(BottleTypes::DefaultAudioDriverIndex));
   virtual_desktop_check.set_active(false);
   disable_gecko_mono_check.set_active(false);
-  virtual_desktop_resolution_entry.set_text("1024x768");
-  loading_bar.set_fraction(0.0);
-  // Hide resolution label & entry
-  hbox_virtual_desktop.set_visible(false);
-
-  // TODO: Unable to reset the cancel button after previous commit()?
-
-  if (timer_)
-  {
-    timer_.disconnect();
-  }
-}
-
-/**
- * \brief First page of the wizard: choose the Wine runner (defaults to system Wine)
- */
-void BottleNewAssistant::create_first_page()
-{
-  runner_intro_label.set_markup("<big><b>Create a New Machine</b></big>\n"
-                                "First, select which Wine build this machine will use. Keep <b>System Wine</b> unless you want "
-                                "a specific Wine build.\nUse the 'Manage runners...' button to download additional Wine builds "
-                                "(like Wine Staging, Wine Staging-TkG or GE-Proton).\n\n"
-                                "<i>Note:</i> WoW64 and GE-Proton runners support only 64-bit Windows machines.");
-  runner_intro_label.set_halign(Gtk::Align::START);
-  runner_intro_label.set_margin_bottom(25);
-  vbox_runner.append(runner_intro_label);
-
-  wine_runner_combobox.set_hexpand(true);
-  hbox_runner.append(runner_label);
-  hbox_runner.append(wine_runner_combobox);
-  hbox_runner.append(manage_runners_button);
-  vbox_runner.append(hbox_runner);
-
-  // Fill the runner combobox initially
-  refresh_wine_runner_list();
-
-  // Re-filter the Windows version list whenever the runner selection changes
-  wine_runner_combobox.signal_changed().connect(sigc::mem_fun(*this, &BottleNewAssistant::on_wine_runner_changed));
-
-  manage_runners_button.signal_clicked().connect(sigc::bind(manage_runners, this));
-
-  append_page(vbox_runner);
-  // System Wine is a valid default, so the page is always complete
-  set_page_complete(vbox_runner, true);
-  set_page_type(vbox_runner, Gtk::AssistantPage::Type::INTRO);
-  set_page_title(*get_nth_page(0), "Choose Wine Runner");
-}
-
-/**
- * \brief Second page of the wizard
- */
-void BottleNewAssistant::create_second_page()
-{
-  // Name & Windows version page
-  intro_label.set_markup("<big><b>Name &amp; Windows Version</b></big>\n"
-                         "Please use a descriptive name for the Windows machine, "
-                         "and select which Windows version you want to use.");
-  intro_label.set_halign(Gtk::Align::START);
-  intro_label.set_margin_bottom(25);
-  vbox.append(intro_label);
-
-  hbox_name.append(name_label);
-  hbox_name.append(name_entry);
-  vbox.append(hbox_name);
-
-  // Fill-in Windows versions in combobox (filtered by the selected Wine runner)
-  refresh_windows_version_list();
-
-  hbox_win.append(windows_version_label);
-  hbox_win.append(windows_version_combobox);
-  vbox.append(hbox_win);
-
-  name_entry.signal_changed().connect(sigc::mem_fun(*this, &BottleNewAssistant::on_entry_changed));
-
-  append_page(vbox);
-  set_page_type(vbox, Gtk::AssistantPage::Type::CONTENT);
-  set_page_title(*get_nth_page(1), "Choose Name & Windows version");
-}
-
-/**
- * \brief Third page of the wizard: additional settings
- */
-void BottleNewAssistant::create_third_page()
-{
-  // Additional page
-  additional_label.set_markup("<big><b>Additional Settings</b></big>\n"
-                              "There you could adapt some additional Windows settings.\n\n<b>Note:</b> If you do not "
-                              "know what these settings mean, <b><i>do NOT</i></b> change the settings (keep the default values).");
-  additional_label.set_halign(Gtk::Align::START);
-  additional_label.set_margin_bottom(25);
-  vbox2.append(additional_label);
-
-  // Fill-in Audio drivers in combobox
-  for (int i = BottleTypes::AudioDriverStart; i < BottleTypes::AudioDriverEnd; i++)
-  {
-    audio_driver_combobox.append(std::to_string(i), BottleTypes::to_string(BottleTypes::AudioDriver(i)));
-  }
-
-  audio_driver_label.set_margin_end(6);
-  hbox_audio.append(audio_driver_label);
-  hbox_audio.append(audio_driver_combobox);
-  vbox2.append(hbox_audio);
-
-  vbox2.append(virtual_desktop_check);
-  virtual_desktop_check.signal_toggled().connect(sigc::mem_fun(*this, &BottleNewAssistant::on_virtual_desktop_toggle));
-
-  hbox_virtual_desktop.append(virtual_desktop_resolution_label);
-  hbox_virtual_desktop.append(virtual_desktop_resolution_entry);
-  vbox2.append(hbox_virtual_desktop);
-
-  vbox2.append(disable_gecko_mono_check);
-
-  append_page(vbox2);
-  set_page_complete(vbox2, true);
-  set_page_type(vbox2, Gtk::AssistantPage::Type::CONFIRM);
-  set_page_title(*get_nth_page(2), "Additional settings");
-}
-
-/**
- * \brief Last page of the wizard
- */
-void BottleNewAssistant::create_fourth_page()
-{
-  vbox3.append(apply_label);
-  vbox3.append(loading_bar);
-  append_page(vbox3);
-
-  // Wait before we close the window
-  set_page_complete(vbox3, false);
-  set_page_type(vbox3, Gtk::AssistantPage::Type::PROGRESS);
-  set_page_title(*get_nth_page(3), "Applying changes");
+  virtual_desktop_resolution_entry.set_text(MachineForm::default_resolution);
+  show_step(Step::Runner);
 }
 
 /**
@@ -286,6 +297,7 @@ void BottleNewAssistant::refresh_windows_version_list()
     only_64bit = (it != runner_supports_win32_.end()) && !it->second;
   }
 
+  runner_notice.set_visible(only_64bit);
   const Glib::ustring previous_selection = windows_version_combobox.get_active_id();
   windows_version_combobox.remove_all();
   for (std::vector<BottleTypes::WindowsAndBit>::iterator it = BottleTypes::SupportedWindowsVersions.begin();
@@ -303,18 +315,6 @@ void BottleNewAssistant::refresh_windows_version_list()
   }
 }
 
-/**
- * \brief Signal handler when the Wine runner selection changed: re-filter the Windows version list
- */
-void BottleNewAssistant::on_wine_runner_changed()
-{
-  refresh_windows_version_list();
-}
-
-/**
- * \brief Retrieve the results (after the wizard is finished).
- * And reset the values to default values again.
- */
 NewBottleStruct BottleNewAssistant::get_result()
 {
   std::string::size_type sz;
@@ -387,124 +387,16 @@ NewBottleStruct BottleNewAssistant::get_result()
  */
 void BottleNewAssistant::bottle_created()
 {
-  // Grap a copy of the bottle name
   const Glib::ustring created_bottle_name = name_entry.get_text();
-
-  // Reset defaults (including timer_.disconnect())
-  set_default_values();
-
-  // Close Assistant
-  this->set_visible(false);
-
-  // Inform UI, emit signal new_bottle_finished (causes the GUI to refresh)
-  // pass along the name of the created bottle
+  reset();
   new_bottle_finished.emit(created_bottle_name);
 }
 
-/**
- * \brief Triggered when the apply is pressed
- * apply_changes_gradually
- */
-void BottleNewAssistant::on_assistant_apply()
+void BottleNewAssistant::creation_failed(const Glib::ustring& reason)
 {
-  // Guess the time interval based on the user input
-  bool is_desktop_enabled = virtual_desktop_check.get_active();
-  bool is_non_default_audio_driver = false;
-
-  std::string::size_type sz;
-  try
-  {
-    size_t audio_index = size_t(std::stoi(audio_driver_combobox.get_active_id(), &sz));
-    auto audio = BottleTypes::AudioDriver(audio_index);
-    is_non_default_audio_driver = WineDefaults::AudioDriver != audio;
-  }
-  catch (const std::runtime_error& error)
-  {
-  }
-  catch (const std::invalid_argument& e)
-  {
-  }
-  catch (const std::out_of_range& e)
-  {
-  }
-
-  int time_interval = 360;
-  if (is_desktop_enabled)
-  {
-    time_interval += 90;
-  }
-  if (is_non_default_audio_driver)
-  {
-    time_interval += 90;
-  }
-
-  /* Start a timer to give the user feedback about the changes taking a few seconds to apply. */
-  timer_ = Glib::signal_timeout().connect(sigc::mem_fun(*this, &BottleNewAssistant::apply_changes_gradually), time_interval);
-}
-
-void BottleNewAssistant::on_assistant_cancel()
-{
-  set_visible(false);
-}
-
-/**
- * \brief Prepare handler for each page, is emitted before making the page visible.
- */
-void BottleNewAssistant::on_assistant_prepare(Gtk::Widget* /* widget*/)
-{
-  set_title(Glib::ustring::compose("Create a New Machine (Step %1 of %2)", get_current_page() + 1, get_n_pages()));
-
-  /* The last page is the progress page.  The
-   * user clicked Apply to get here so we tell the assistant to commit,
-   * which means the changes up to this point are permanent and cannot
-   * be cancelled or revisited. */
-  if (get_current_page() == LOADING_PAGE_INDEX)
-    this->commit();
-}
-
-/**
- * \brief Only complete the first page, when the name input field is *not* empty
- */
-void BottleNewAssistant::on_entry_changed()
-{
-  // The page is only complete if the name entry contains text.
-  if (name_entry.get_text_length() != 0)
-    set_page_complete(vbox, true);
-  else
-    set_page_complete(vbox, false);
-}
-
-/**
- * \brief Signal handler when the virtual desktop checkbox is checked.
- * It will show the additional resolution input field.
- */
-void BottleNewAssistant::on_virtual_desktop_toggle()
-{
-  if (virtual_desktop_check.get_active())
-    // Show resolution label & input field
-    hbox_virtual_desktop.show();
-  else
-    hbox_virtual_desktop.set_visible(false);
-}
-
-/**
- * \brief Smooth loading bar and pulse loading bar when
- * it takes longer than expected
- */
-bool BottleNewAssistant::apply_changes_gradually()
-{
-  double fraction = (loading_bar.get_fraction() + 0.02);
-  if (fraction <= 1.0)
-  {
-    loading_bar.set_fraction(fraction);
-  }
-  else
-  {
-    loading_bar.set_pulse_step(0.3);
-    loading_bar.pulse();
-    // Say it takes a bit longer
-    apply_label.set_text("Almost done creating the new machine...");
-  }
-  // Never stop the timer (only when disconnect() is called)
-  return true;
+  spinner.stop();
+  show_step(Step::Machine);
+  auto dialog = Gtk::AlertDialog::create("Could not create machine");
+  dialog->set_detail(reason);
+  dialog->show(*this);
 }

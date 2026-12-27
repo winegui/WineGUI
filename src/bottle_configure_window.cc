@@ -22,6 +22,7 @@
 #include "bottle_item.h"
 #include "dll_override_types.h"
 #include "helper.h"
+#include "window_keys.h"
 #include <iostream>
 
 /**
@@ -33,12 +34,10 @@ BottleConfigureWindow::BottleConfigureWindow(Gtk::Window& parent) : active_bottl
   set_transient_for(parent);
   set_default_size(1000, 550);
   set_modal(true);
+  WindowKeys::close_on_escape(*this);
 
   configure_box.set_orientation(Gtk::Orientation::VERTICAL);
-  configure_box.set_margin_top(5);
-  configure_box.set_margin_end(5);
-  configure_box.set_margin_bottom(5);
-  configure_box.set_margin_start(5);
+  configure_box.set_margin(12);
   configure_box.set_spacing(8);
 
   set_child(configure_box);
@@ -65,14 +64,9 @@ BottleConfigureWindow::~BottleConfigureWindow()
 
 void BottleConfigureWindow::create_layout()
 {
-  hint_label.set_markup("<big><b>Tip:</b> Hover the mouse over the buttons for more info.</big>");
-  hint_label.set_margin_top(4);
-  hint_label.set_margin_bottom(4);
-  hint_label.set_halign(Gtk::Align::CENTER);
-
   // Sidebar (categories) on the left, the stack with buttons on the right
   sidebar_stack_box.set_orientation(Gtk::Orientation::HORIZONTAL);
-  sidebar_stack_box.set_spacing(6);
+  sidebar_stack_box.set_spacing(12);
   sidebar_stack_box.set_expand();
   stack.set_expand();
   stack.set_transition_type(Gtk::StackTransitionType::CROSSFADE);
@@ -188,7 +182,6 @@ void BottleConfigureWindow::create_layout()
   sidebar_stack_box.append(sidebar);
   sidebar_stack_box.append(stack_scroll);
 
-  configure_box.append(hint_label);
   configure_box.append(sidebar_stack_box);
 }
 
@@ -200,10 +193,10 @@ void BottleConfigureWindow::show()
   this->update_installed();
 
   if (active_bottle_ != nullptr)
-    set_title("Configure machine - " +
+    set_title("Configure Machine - " +
               ((!active_bottle_->name().empty()) ? active_bottle_->name() : active_bottle_->folder_name())); // Fall-back to folder name
   else
-    set_title("Configure machine (Unknown machine)");
+    set_title("Configure Machine (Unknown machine)");
   // Call parent present
   present();
 }

@@ -18,6 +18,7 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
+#include "bottle_config_file.h"
 #include "main_window.h"
 #include <algorithm>
 
@@ -42,7 +43,7 @@ namespace
 
 bool MainWindow::check_runner(RunnerAction action)
 {
-  auto machine = selected_machine();
+  const auto* machine = selected_machine();
   if (!machine)
     return false;
   if (!machine->broken())
@@ -93,26 +94,36 @@ void MainWindow::show_runner_error(const BottleItem& machine, const Glib::ustrin
 // Worker completion can arrive after selection, history settings or window lifetime changed.
 std::function<void(const string&)> MainWindow::launch_callback(const BottleItem& machine, const string& key)
 {
-  return [this, window = std::weak_ptr<int>(launch_lifetime), session = std::weak_ptr<int>(history_session), prefix = machine.wine_location().raw(),
-          name = machine.name().raw(), path = library_path, key = history_session ? key : string{}](const string& error)
+  std::shared_ptr<PendingLaunch> request;
+  if (general_config_data_.remember_recent_apps && !history_path.empty() && !key.empty())
   {
-    if (error.empty() && (key.empty() || path.empty() || session.expired()))
+    std::erase_if(pending_history, [](const auto& pending) { return pending.expired(); });
+    request = std::make_shared<PendingLaunch>(history_path, key, static_cast<double>(g_get_real_time()) / G_USEC_PER_SEC);
+    pending_history.push_back(request);
+  }
+  return [this, window = std::weak_ptr<int>(launch_lifetime), request, prefix = machine.wine_location().raw(),
+          name = machine.name().raw()](const string& error)
+  {
+    if (error.empty() && !request)
       return;
     Glib::signal_idle().connect_once(
-        [this, window, session, prefix, name, path, key, error]()
+        [this, window, request, prefix, name, error]()
         {
           if (window.expired())
             return;
+          // Only the UI thread touches pending history. Removing an entry cancels
+          // its earlier requests without suppressing any launch errors.
+          const bool remember = request && std::erase_if(pending_history, [&](const auto& pending) { return pending.lock() == request; });
           if (!error.empty())
           {
-            auto current = selected_machine();
+            const auto* current = selected_machine();
             if (current && current->wine_location().raw() == prefix)
               show_runner_error(*current, error, RunnerAction::Launch);
             else
               show_error_message("Could not launch an application in " + name + ".\n" + error);
           }
-          else if (!session.expired())
-            record_launch(path, key);
+          else if (remember)
+            record_launch(request->path, request->key, request->started);
         });
   };
 }
@@ -162,7 +173,7 @@ Gtk::Widget& MainWindow::app_row(const Entry& item, bool is_recent)
   {
     if (launch_times.contains(item.key))
     {
-      auto time = Glib::DateTime::create_now_local(launch_times.at(item.key));
+      auto time = Glib::DateTime::create_now_local(static_cast<gint64>(launch_times.at(item.key)));
       if (time)
       {
         auto label = Gtk::make_managed<Gtk::Label>(time.format("%e %b  %H:%M"));
@@ -224,8 +235,10 @@ void MainWindow::add_app_actions(Gtk::Box& parent, Gtk::MenuButton& opener, cons
     option("list-remove", "Remove from recent",
            [this, item]()
            {
+             forget_pending_launches(item.key);
+             launch_times.erase(item.key);
              std::erase(history, item.key);
-             save_library();
+             save_launch_history();
              redraw = Glib::signal_idle().connect(
                  [this]()
                  {
@@ -236,8 +249,10 @@ void MainWindow::add_app_actions(Gtk::Box& parent, Gtk::MenuButton& opener, cons
     option("edit-clear", "Clear history",
            [this]()
            {
+             forget_pending_launches();
              history.clear();
-             save_library();
+             launch_times.clear();
+             save_launch_history();
              redraw = Glib::signal_idle().connect(
                  [this]()
                  {
@@ -248,15 +263,25 @@ void MainWindow::add_app_actions(Gtk::Box& parent, Gtk::MenuButton& opener, cons
   }
   else if (!item.key.empty())
   {
-    bool pinned = favourites.contains(item.key);
+    const auto* machine = selected_machine();
+    const bool pinned = machine && machine->library.favourites.contains(item.key);
     option(pinned ? "non-starred" : "starred", pinned ? "Remove from Favourites" : "Add to Favourites",
-           [this, item, pinned]()
+           [this, key = item.key, pinned]()
            {
+             auto* machine = selected_machine();
+             if (!machine)
+               return;
+             auto library = machine->library;
              if (pinned)
-               favourites.erase(item.key);
+               library.favourites.erase(key);
              else
-               favourites.insert(item.key);
-             save_library();
+               library.favourites.insert(key);
+             if (!BottleConfigFile::write_favourites(machine->wine_location(), library))
+             {
+               show_warning_message("Could not save favourites. Check write access to winegui.ini and refresh the machine.");
+               return;
+             }
+             machine->library = std::move(library);
              redraw = Glib::signal_idle().connect(
                  [this]()
                  {
@@ -317,6 +342,10 @@ void MainWindow::add_app_actions(Gtk::Box& parent, Gtk::MenuButton& opener, cons
 void MainWindow::render_apps()
 {
   clear_box(groups);
+  const auto* machine = selected_machine();
+  if (!machine)
+    return;
+  const auto& favourites = machine->library.favourites;
   auto search = app_list_search_entry.get_text().casefold();
   for (string group : {"Favourites", "Custom", "Detected", "Wine tools"})
   {
@@ -350,7 +379,7 @@ void MainWindow::render_apps()
     content->append(*arrow);
     toggle->set_child(*content);
     header->append(*toggle);
-    if (group == "Custom" && !library_path.empty())
+    if (group == "Custom" && std::ranges::none_of(machine->app_list(), [](const auto& app) { return app.second.id.empty(); }))
     {
       auto select = Gtk::make_managed<Gtk::Button>("Select");
       select->set_tooltip_text("Select shortcuts to remove");

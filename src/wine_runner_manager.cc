@@ -133,8 +133,6 @@ std::string WineRunnerManager::variant_display_name(const std::string& variant)
  * \brief Get the curated list of supported runner providers
  * \return List of runner sources
  */
-// Public API (also used by the unit tests)
-// cppcheck-suppress unusedFunction
 const std::vector<WineRunner::Source>& WineRunnerManager::get_sources()
 {
   return RunnerSources;
@@ -147,9 +145,9 @@ const std::vector<WineRunner::Source>& WineRunnerManager::get_sources()
  */
 const WineRunner::Source& WineRunnerManager::get_source(WineRunner::SourceId source_id)
 {
-  auto it =
-      std::find_if(RunnerSources.begin(), RunnerSources.end(), [source_id](const WineRunner::Source& source) { return source.id == source_id; });
-  if (it == RunnerSources.end())
+  const auto& sources = get_sources();
+  auto it = std::find_if(sources.begin(), sources.end(), [source_id](const WineRunner::Source& source) { return source.id == source_id; });
+  if (it == sources.end())
     throw std::runtime_error("Unknown Wine runner source.");
   return *it;
 }

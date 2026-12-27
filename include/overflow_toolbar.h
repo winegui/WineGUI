@@ -44,9 +44,10 @@ public:
   void set_large_buttons(bool large);
   void set_left_aligned(bool left_aligned);
 
-  static Gtk::Button* make_button(const Glib::ustring& label, const Glib::ustring& icon, const Glib::ustring& action);
+  static Gtk::Button* make_button(const Glib::ustring& label, const Glib::ustring& icon, const Glib::ustring& action, const Glib::ustring& tooltip);
   /// Lower priority numbers keep their labels and stay on the toolbar longer.
-  void add_button(const Glib::ustring& label, const Glib::ustring& icon, const Glib::ustring& action, unsigned priority);
+  void
+  add_button(const Glib::ustring& label, const Glib::ustring& icon, const Glib::ustring& action, unsigned priority, const Glib::ustring& tooltip);
   void add_separator();
 
 protected:
