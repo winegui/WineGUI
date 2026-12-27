@@ -507,26 +507,164 @@ TEST_F(HelperTest, GetWineserverExecutableLocationDefault)
   EXPECT_EQ(Helper::get_wineserver_executable_location(""), "wineserver");
 }
 
-TEST_F(HelperTest, SystemWineRequiresWineserverOnPath)
+class SplitWineTest : public HelperTest
 {
-  ScopedPath path(test_dir + "/system/bin");
-  fs::remove(test_dir + "/system/bin/wineserver");
-  if (fs::exists("/usr/bin/wine-stable"))
+protected:
+  string bin;
+  string lib32;
+  string lib64;
+
+  void SetUp() override
   {
-    fs::remove(test_dir + "/system/bin/wine");
-    fs::create_symlink("/usr/bin/wine-stable", test_dir + "/system/bin/wine");
+    HelperTest::SetUp();
+    bin = test_dir + "/system/bin";
+    lib32 = test_dir + "/system/lib/i386-linux-gnu/wine";
+    lib64 = test_dir + "/system/lib/x86_64-linux-gnu/wine";
+    fs::remove(bin + "/wine");
+    fs::remove(bin + "/wineserver");
+    for (const string name : {"wine", "wine32", "wine64"})
+    {
+      write_executable(bin + "/" + name + "-stable", R"(#!/bin/sh
+if [ "$1" = --version ]; then echo "wine-10.0"; exit 0; fi
+echo "$0|$WINE|$WINELOADER|$WINESERVER|$WINEARCH|$*" > "$WINEPREFIX/trace"
+)");
+      fs::create_symlink(name + "-stable", bin + "/" + name);
+    }
+    for (const auto& lib : {lib32, lib64})
+    {
+      write_executable(lib + "/wine");
+      write_executable(lib + "/wineserver", "#!/bin/sh\necho \"$0 $*\" > \"$WINEPREFIX/waited\"\n");
+    }
   }
-  EXPECT_EQ(Helper::get_wineserver_executable_location(), "wineserver");
+};
+
+TEST_F(SplitWineTest, SelectsMatchingPairForCreationLaunchShortcutsAndWait)
+{
+  for (auto bit : {BottleTypes::Bit::win32, BottleTypes::Bit::win64})
+  {
+    const string suffix = bit == BottleTypes::Bit::win32 ? "32" : "64";
+    const string prefix = test_dir + "/Existing " + suffix;
+    const string loader = bin + "/wine" + suffix;
+    const string directory = suffix == "32" ? lib32 : lib64;
+    const string server = directory + "/wineserver";
+    const string expected = loader + "|" + loader + "|" + loader + "|" + server + "|";
+    fs::create_directory(prefix);
+    Helper::create_wine_bottle(false, prefix, bit, true);
+    EXPECT_EQ(Glib::file_get_contents(prefix + "/trace"), expected + "win" + suffix + "|wineboot\n");
+    std::ofstream(prefix + "/system.reg") << "WINE REGISTRY Version 2\n#arch=win" << suffix << "\n";
+    EXPECT_EQ(Helper::get_windows_bitness(prefix), bit);
+    EXPECT_EQ(Helper::get_wine_version(false, prefix), "10.0");
+    Helper::run_program_under_wine(true, prefix, 1, "cmd", "");
+    EXPECT_EQ(Glib::file_get_contents(prefix + "/trace"), expected + "|cmd\n");
+    const auto args = desktop_arguments(Helper::build_desktop_exec_line(false, prefix, "", "notepad", {}));
+    EXPECT_NE(std::find(args.begin(), args.end(), "WINE=" + loader), args.end());
+    EXPECT_NE(std::find(args.begin(), args.end(), "WINESERVER=" + server), args.end());
+    write_executable(Helper::get_winetricks_location(), "#!/bin/sh\necho \"$WINE|$WINESERVER|$WINE_BIN\"\n");
+    EXPECT_EQ(Helper::run_program_under_wine(false, prefix, 1, "winetricks list-installed", ""), loader + "|" + server + "|" + directory + "/wine\n");
+    EXPECT_EQ(Helper::wait_until_wineserver_is_terminated(prefix), WineServerWaitResult::Exited);
+    EXPECT_EQ(Glib::file_get_contents(prefix + "/waited"), server + " -w\n");
+  }
+}
+
+TEST_F(SplitWineTest, InitialConfigurationUsesRequestedBitnessBeforeRegistryIsReady)
+{
+  const auto prefix = test_dir + "/starting";
+  const auto bit = BottleTypes::Bit::win32;
+  fs::create_directory(prefix);
+  write_executable(Helper::get_winetricks_location(), R"(#!/bin/sh
+echo "$WINE|$WINESERVER|$WINEARCH|$*" >> "$WINEPREFIX/setup"
+)");
+  Helper::create_wine_bottle(false, prefix, bit, true);
+  ASSERT_FALSE(fs::exists(prefix + "/system.reg"));
+  Helper::set_windows_version(prefix, BottleTypes::Windows::Windows95, false, "", bit);
+  std::ofstream(prefix + "/system.reg") << "WINE REGISTRY Version 2\n";
+  Helper::set_virtual_desktop(prefix, "1024x768", false, "", bit);
+  Helper::set_audio_driver(prefix, BottleTypes::AudioDriver::pulseaudio, false, "", bit);
+
+  const string pair = bin + "/wine32|" + lib32 + "/wineserver|win32|";
+  EXPECT_EQ(Glib::file_get_contents(prefix + "/setup"), pair + "win95\n" + pair + "vd=1024x768\n" + pair + "sound=pulse\n");
+  EXPECT_EQ(Helper::wait_until_wineserver_is_terminated(prefix, "", Helper::WineServerTimeout, bit), WineServerWaitResult::Exited);
+  EXPECT_EQ(Glib::file_get_contents(prefix + "/waited"), lib32 + "/wineserver -w\n");
+}
+
+TEST_F(SplitWineTest, FailedCreationPassesArchitectureToPublicServerDuringCleanup)
+{
+  const auto prefix = test_dir + "/failed";
+  write_executable(bin + "/wineserver", "#!/bin/sh\necho \"$WINEARCH $*\" > \"$WINEPREFIX/../cleanup\"\n");
+  auto fail = [] { throw std::runtime_error("setup failed"); };
+  EXPECT_THROW(Helper::initialize_machine_folder(prefix, fail, "", BottleTypes::Bit::win32), std::runtime_error);
+  EXPECT_EQ(Glib::file_get_contents(test_dir + "/cleanup"), "win32 -w\n");
+  EXPECT_FALSE(fs::exists(prefix));
+}
+
+TEST_F(SplitWineTest, FollowsPathAliasToDistributionLauncher)
+{
+  const auto alias = test_dir + "/aliases";
+  fs::create_directory(alias);
+  fs::create_symlink(bin + "/wine", alias + "/wine");
+  write_executable(alias + "/wineserver");
+  ScopedPath path(alias + ":" + bin);
+  const auto environment = Helper::build_runner_environment(false, "", BottleTypes::Bit::win32);
+  EXPECT_TRUE(environment.contains("WINE='" + bin + "/wine32'"));
+  EXPECT_TRUE(environment.contains("WINESERVER='" + lib32 + "/wineserver'"));
+}
+
+TEST_F(SplitWineTest, PublicServerTakesPrecedenceWithoutChangingLoader)
+{
+  write_executable(bin + "/wineserver");
+  const auto environment = Helper::build_runner_environment(false, "", BottleTypes::Bit::win32);
+  EXPECT_TRUE(environment.contains("WINE='" + bin + "/wine32'"));
+  EXPECT_TRUE(environment.contains("WINESERVER='" + bin + "/wineserver'"));
+}
+
+TEST_F(SplitWineTest, MissingWine32OnlyBlocksNative32BitMachines)
+{
+  fs::remove(bin + "/wine32");
+  fs::remove_all(lib32);
+  EXPECT_NO_THROW(Helper::build_runner_environment(false, "", BottleTypes::Bit::win64));
   try
   {
-    Helper::build_runner_environment(false, "");
-    FAIL() << "A private system wineserver must not bypass the PATH check";
+    Helper::build_runner_environment(false, "", BottleTypes::Bit::win32);
+    FAIL() << "Wine64 cannot open this prefix";
   }
   catch (const std::runtime_error& error)
   {
-    EXPECT_TRUE(std::string(error.what()).contains("wineserver"));
-    EXPECT_TRUE(std::string(error.what()).contains("PATH"));
+    EXPECT_TRUE(string(error.what()).contains("wine32:i386"));
   }
+}
+
+TEST_F(SplitWineTest, NeverSubstitutesAnotherServer)
+{
+  fs::permissions(lib32 + "/wineserver", fs::perms::owner_read);
+  EXPECT_THROW(Helper::build_runner_environment(false, "", BottleTypes::Bit::win32), std::runtime_error);
+  fs::remove(bin + "/wine");
+  write_executable(bin + "/wine");
+  EXPECT_THROW(Helper::build_runner_environment(false, "", BottleTypes::Bit::win64), std::runtime_error);
+}
+
+TEST_F(HelperTest, TraditionalSystemWineUsesPublicServerAndHonoursPreference)
+{
+  const auto bin = test_dir + "/system/bin";
+  write_executable(bin + "/wine64");
+  EXPECT_TRUE(Helper::build_runner_environment(false, "", BottleTypes::Bit::win64).contains("WINE='" + bin + "/wine'"));
+  EXPECT_TRUE(Helper::build_runner_environment(true, "", BottleTypes::Bit::win64).contains("WINE='" + bin + "/wine64'"));
+  const auto native32 = Helper::build_runner_environment(true, "", BottleTypes::Bit::win32);
+  EXPECT_TRUE(native32.contains("WINE='" + bin + "/wine'"));
+  EXPECT_TRUE(native32.contains("WINESERVER='" + bin + "/wineserver'"));
+}
+
+TEST_F(HelperTest, ReadsArchitectureFromRegistryHeadersOnly)
+{
+  std::ofstream(test_dir + "/user.reg") << "#arch=win32\n";
+  EXPECT_EQ(Helper::get_windows_bitness(test_dir), BottleTypes::Bit::win32);
+  std::ofstream(test_dir + "/system.reg") << "#arch=win64\n";
+  EXPECT_EQ(Helper::get_windows_bitness(test_dir), BottleTypes::Bit::win64);
+  std::ofstream(test_dir + "/system.reg") << "#arch=bad\n";
+  EXPECT_THROW(Helper::get_windows_bitness(test_dir), std::runtime_error);
+  std::ofstream(test_dir + "/system.reg") << "[Key]\n#arch=win64\n";
+  EXPECT_EQ(Helper::get_windows_bitness(test_dir), BottleTypes::Bit::win32);
+  fs::remove(test_dir + "/user.reg");
+  EXPECT_THROW(Helper::get_windows_bitness(test_dir), std::runtime_error);
 }
 
 TEST_F(HelperTest, GetWineserverExecutableLocationCustomPath)

@@ -765,7 +765,8 @@ void MainWindow::set_detailed_info(const BottleItem& bottle)
   }
   const bool configured = bottle.config_error.empty();
   wine_bin_path_label.set_text(configured ? wine_bin_path_text : "Unknown");
-  wine_bin_path_label.set_tooltip_text(configured ? Helper::get_runner_entrypoint_description(bottle.use_wine64(), bottle.wine_bin_path()) : "");
+  wine_bin_path_label.set_tooltip_text(
+      configured ? Helper::get_runner_entrypoint_description(bottle.use_wine64(), bottle.wine_bin_path(), bottle.bit()) : "");
   debug_log_level_label.set_text(!configured ? "Unknown" : bottle.is_debug_logging() ? debug_log_level_str : "Disabled");
   wine_last_changed_label.set_text(bottle.wine_last_changed());
   // Audio

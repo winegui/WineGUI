@@ -36,7 +36,7 @@ struct BottleConfigData
   std::string name;
   std::string description;
   std::string wine_bin_path;
-  bool use_wine64 = false; /*!< Use the wine64 binary instead of wine (advanced; disables 32-bit application support) */
+  bool use_wine64 = false; /*!< Use the wine64 binary instead of wine */
   int cpu_core_limit = 0;  /*!< Maximum logical CPUs for Wine processes; 0 disables affinity limiting */
   bool logging_enabled = false;
   int debug_log_level = 0;

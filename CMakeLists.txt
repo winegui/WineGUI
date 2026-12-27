@@ -152,6 +152,7 @@ set(SOURCES
   src/about_dialog.cc
   src/general_config_file.cc
   src/helper.cc
+  src/wine_executables.cc
   src/signal_controller.cc
   src/wine_runner_manager.cc
   src/wine_runner_install_task.cc
@@ -201,6 +202,7 @@ else()
   add_library(${PROJECT_TEST_TARGET_LIB}-bottle-config STATIC
     src/bottle_config_file.cc
     src/helper.cc
+    src/wine_executables.cc
     src/wine_runner_manager.cc
     src/umu_launcher_manager.cc
   )

@@ -177,18 +177,13 @@ void BottleItem::CreateUI()
     problem_ = config_error;
   else if (!status())
     problem_ = "Required prefix files are missing or unreadable. Check the prefix folder.";
-  else if (wine_version_ == "?" || wine_version_.empty())
-  {
-    const bool missing = !Helper::is_geproton_runner(wine_bin_path_) &&
-                         Glib::find_program_in_path(Helper::get_wine_executable_location(use_wine64_, wine_bin_path_)).empty();
-    problem_ = missing ? "Wine executable missing or not executable. Choose a runner in Edit Machine."
-                       : "Wine could not be verified. Check the runner in Edit Machine.";
-  }
   else
   {
     try
     {
-      Helper::build_runner_environment(use_wine64_, wine_bin_path_);
+      Helper::build_runner_environment(use_wine64_, wine_bin_path_, bit_);
+      if (wine_version_ == "?" || wine_version_.empty())
+        problem_ = "Wine could not be verified. Check the runner in Edit Machine.";
     }
     catch (const std::runtime_error& error)
     {

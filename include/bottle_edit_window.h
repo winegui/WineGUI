@@ -110,7 +110,7 @@ protected:
   Gtk::ComboBoxText audio_driver_combobox;            /*!< audio driver combobox */
   Gtk::CheckButton virtual_desktop_check;             /*!< virtual desktop checkbox */
   Gtk::CheckButton enable_logging_check;              /**!< debug logging checkbox */
-  Gtk::CheckButton use_wine64_check;                  /*!< use wine64 binary checkbox (advanced; disables 32-bit support) */
+  Gtk::CheckButton use_wine64_check;                  /*!< use wine64 binary checkbox */
   Gtk::Label cpu_core_limit_label;                    /*!< CPU affinity setting label */
   Gtk::CheckButton cpu_core_limit_check;              /*!< enable CPU affinity limiting */
   Gtk::SpinButton cpu_core_limit_spin;                /*!< requested maximum logical CPUs */

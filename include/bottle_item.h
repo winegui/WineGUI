@@ -220,12 +220,12 @@ public:
   {
     return is_wine64_bit_;
   };
-  /// set use the wine64 binary instead of wine (advanced; disables 32-bit application support)
+  /// set use the wine64 binary instead of wine
   void use_wine64(bool use_wine64)
   {
     use_wine64_ = use_wine64;
   };
-  /// get use the wine64 binary instead of wine (advanced; disables 32-bit application support)
+  /// get use the wine64 binary instead of wine
   bool use_wine64() const
   {
     return use_wine64_;

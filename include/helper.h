@@ -80,7 +80,8 @@ public:
                                        bool stderr_output = true,
                                        const string& wine_bin_path = "",
                                        int* exit_code = nullptr,
-                                       int cpu_core_limit = 0);
+                                       int cpu_core_limit = 0,
+                                       std::optional<BottleTypes::Bit> creation_bit = std::nullopt);
   static void launch_program_under_wine(bool wine_64_bit,
                                         const string& prefix_path,
                                         int debug_log_level,
@@ -94,9 +95,11 @@ public:
                                         std::function<void(const string&)> complete = {});
   static void write_to_log_file(const string& logging_bottle_prefix, const string& logging);
   static string get_log_file_path(const string& logging_bottle_prefix);
+  static constexpr auto WineServerTimeout = std::chrono::seconds(60);
   static WineServerWaitResult wait_until_wineserver_is_terminated(const string& prefix_path,
                                                                   const string& wine_bin_path = "",
-                                                                  std::chrono::milliseconds timeout = std::chrono::seconds(60));
+                                                                  std::chrono::milliseconds timeout = WineServerTimeout,
+                                                                  std::optional<BottleTypes::Bit> creation_bit = std::nullopt);
   static std::set<string> running_prefixes();
   static bool has_running_wine_application(const string& prefix_path, bool include_background = false);
   static int determine_wine_executable();
@@ -108,15 +111,20 @@ public:
   static string get_umu_executable_location();
   static bool is_umu_available();
   static void require_umu_available();
-  static string build_runner_environment(bool prefer_wine64, const string& wine_bin_path);
-  static string build_runner_command(bool prefer_wine64, const string& wine_bin_path, const string& program);
+  static string build_runner_environment(bool prefer_wine64, const string& wine_bin_path, std::optional<BottleTypes::Bit> bit = std::nullopt);
+  static string
+  build_runner_command(bool prefer_wine64, const string& wine_bin_path, const string& program, std::optional<BottleTypes::Bit> bit = std::nullopt);
   static string build_wine_launch_command(const string& command, bool is_msi_file = false);
-  static string build_winetricks_command(const string& wine_bin_path, const string& arguments, bool prefer_wine64 = false);
+  static string build_winetricks_command(const string& wine_bin_path,
+                                         const string& arguments,
+                                         bool prefer_wine64 = false,
+                                         std::optional<BottleTypes::Bit> bit = std::nullopt);
   static vector<int> get_allowed_cpu_ids();
   static int get_effective_cpu_core_limit(int cpu_core_limit);
   static string format_cpu_list(const vector<int>& allowed_cpu_ids, int cpu_core_limit);
   static string apply_cpu_core_limit(const string& command, int cpu_core_limit);
-  static string get_runner_entrypoint_description(bool prefer_wine64, const string& wine_bin_path);
+  static string
+  get_runner_entrypoint_description(bool prefer_wine64, const string& wine_bin_path, std::optional<BottleTypes::Bit> bit = std::nullopt);
   static string get_winetricks_location();
   static string get_wine_version(bool wine_64_bit, const string& prefix_path, const string& wine_bin_path = "");
   static string open_file_from_uri(const string& uri);
@@ -125,8 +133,10 @@ public:
   static void remove_wine_bottle(const string& prefix_path);
   static void rename_wine_bottle_folder(const string& current_prefix_path, const string& new_prefix_path);
   static bool rebase_application_commands(std::map<int, ApplicationData>& apps, const string& old_prefix, const string& new_prefix);
-  static void
-  initialize_machine_folder(const string& path, const std::function<void()>& initialize, const std::optional<string>& wine_bin_path = std::nullopt);
+  static void initialize_machine_folder(const string& path,
+                                        const std::function<void()>& initialize,
+                                        const std::optional<string>& wine_bin_path = std::nullopt,
+                                        std::optional<BottleTypes::Bit> creation_bit = std::nullopt);
   static void
   copy_wine_bottle_folder(const string& source_prefix_path, const string& destination_prefix_path, const std::function<void()>& finish_copy = {});
   static string get_folder_name(const string& prefix_path);
@@ -145,10 +155,22 @@ public:
   static bool file_exists(const string& filer_path);
   static void install_or_update_winetricks();
   static void self_update_winetricks();
-  static void set_windows_version(const string& prefix_path, BottleTypes::Windows windows, bool prefer_wine64, const string& wine_bin_path);
-  static void set_virtual_desktop(const string& prefix_path, string resolution, bool prefer_wine64, const string& wine_bin_path);
+  static void set_windows_version(const string& prefix_path,
+                                  BottleTypes::Windows windows,
+                                  bool prefer_wine64,
+                                  const string& wine_bin_path,
+                                  std::optional<BottleTypes::Bit> creation_bit = std::nullopt);
+  static void set_virtual_desktop(const string& prefix_path,
+                                  string resolution,
+                                  bool prefer_wine64,
+                                  const string& wine_bin_path,
+                                  std::optional<BottleTypes::Bit> creation_bit = std::nullopt);
   static void disable_virtual_desktop(const string& prefix_path, bool prefer_wine64, const string& wine_bin_path);
-  static void set_audio_driver(const string& prefix_path, BottleTypes::AudioDriver audio_driver, bool prefer_wine64, const string& wine_bin_path);
+  static void set_audio_driver(const string& prefix_path,
+                               BottleTypes::AudioDriver audio_driver,
+                               bool prefer_wine64,
+                               const string& wine_bin_path,
+                               std::optional<BottleTypes::Bit> creation_bit = std::nullopt);
   static vector<string> get_menu_items(const string& prefix_path);
   static vector<pair<string, string>> get_desktop_items(const string& prefix_path);
   static string log_level_to_winedebug_string(int log_level);
@@ -193,6 +215,15 @@ public:
   static void invalidate_reg_cache(const string& prefix_path);
 
 private:
+  struct WineExecutables
+  {
+    string loader;
+    string server;
+    string loader_binary{}; // For Winetricks architecture detection behind a distribution wrapper
+  };
+
+  static WineExecutables resolve_wine(bool prefer_wine64, const string& wine_bin_path, std::optional<BottleTypes::Bit> bit);
+  static string runner_environment(const WineExecutables& wine);
   Helper();
   ~Helper();
   Helper(const Helper&) = delete;
@@ -220,7 +251,6 @@ private:
                                                               const string& key_name,
                                                               const string& key_value_filter = "",
                                                               const string& key_name_ignore_filter = "");
-  static string get_reg_meta_data(const string& filename, const string& meta_value_name);
   static string get_bottle_dir_from_prefix(const string& prefix_path);
   static vector<string> read_file_lines(const string& file_path);
   static std::shared_ptr<const vector<string>> get_reg_file_lines(const string& file_path);

@@ -48,6 +48,7 @@
 #include <spawn.h>
 #include <stdexcept>
 #include <stdio.h>
+#include <string_view>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -310,6 +311,18 @@ string Helper::run_program(const string& prefix_path,
   return output;
 }
 
+static std::optional<BottleTypes::Bit>
+system_bitness(const string& prefix, const string& bin, std::optional<BottleTypes::Bit> creation_bit = std::nullopt)
+{
+  // wineboot can return before the initial registry headers are visible.
+  if (creation_bit)
+    return creation_bit;
+  if (!bin.empty() || prefix.empty() ||
+      (!Helper::file_exists(Glib::build_filename(prefix, SystemReg)) && !Helper::file_exists(Glib::build_filename(prefix, UserReg))))
+    return std::nullopt;
+  return Helper::get_windows_bitness(prefix);
+}
+
 /**
  * \brief Run a Windows program under Wine (run this method async).
  * Returns stdout output. Redirect stderr to stdout (2>&1), if you want stderr as well.
@@ -336,7 +349,8 @@ string Helper::run_program_under_wine(bool wine_64_bit,
                                       bool stderr_output,
                                       const string& wine_bin_path,
                                       int* exit_code,
-                                      int cpu_core_limit)
+                                      int cpu_core_limit,
+                                      std::optional<BottleTypes::Bit> creation_bit)
 {
   if (is_geproton_runner(wine_bin_path))
   {
@@ -344,11 +358,12 @@ string Helper::run_program_under_wine(bool wine_64_bit,
       throw std::runtime_error("GE-Proton supports only 64-bit WineGUI bottles. Use a regular Wine runner for a true 32-bit bottle.");
     require_umu_available();
   }
+  const auto bit = system_bitness(prefix_path, wine_bin_path, creation_bit);
   string runner_program;
   if (program.starts_with("winetricks "))
-    runner_program = build_winetricks_command(wine_bin_path, program.substr(string("winetricks ").size()), wine_64_bit);
+    runner_program = build_winetricks_command(wine_bin_path, program.substr(string("winetricks ").size()), wine_64_bit, bit);
   else
-    runner_program = build_runner_command(wine_64_bit, wine_bin_path, program);
+    runner_program = build_runner_command(wine_64_bit, wine_bin_path, program, bit);
   runner_program = apply_cpu_core_limit(runner_program, cpu_core_limit);
   return Helper::run_program(prefix_path, debug_log_level, runner_program, working_directory, env_vars, give_error, stderr_output, exit_code);
 }
@@ -390,7 +405,8 @@ void Helper::launch_program_under_wine(bool wine_64_bit,
     require_umu_available();
   }
 
-  string runner_program = apply_cpu_core_limit(build_runner_command(wine_64_bit, wine_bin_path, program), cpu_core_limit);
+  string runner_program =
+      apply_cpu_core_limit(build_runner_command(wine_64_bit, wine_bin_path, program, system_bitness(prefix_path, wine_bin_path)), cpu_core_limit);
   string command = (debug_log_level != 1) ? "WINEDEBUG=" + log_level_to_winedebug_string(debug_log_level) + " " : "";
   command += "WINEPREFIX=" + shell_quote(prefix_path) + " ";
   for (const auto& [key, value] : env_vars)
@@ -452,8 +468,10 @@ string Helper::get_log_file_path(const string& logging_bottle_prefix)
  * \param[in] prefix_path The path to bottle wine directory
  * \param[in] wine_bin_path (Optionally) Path to a custom Wine binary directory; its wineserver is used when present
  */
-WineServerWaitResult
-Helper::wait_until_wineserver_is_terminated(const string& prefix_path, const string& wine_bin_path, std::chrono::milliseconds timeout)
+WineServerWaitResult Helper::wait_until_wineserver_is_terminated(const string& prefix_path,
+                                                                 const string& wine_bin_path,
+                                                                 std::chrono::milliseconds timeout,
+                                                                 std::optional<BottleTypes::Bit> creation_bit)
 {
   // Proton owns wineserver lifecycle inside its managed runtime. Never call the embedded
   // GE-Proton wineserver outside that supported environment.
@@ -464,7 +482,8 @@ Helper::wait_until_wineserver_is_terminated(const string& prefix_path, const str
   string wineserver_executable;
   try
   {
-    wineserver_executable = get_wineserver_executable_location(wine_bin_path);
+    wineserver_executable = wine_bin_path.empty() ? resolve_wine(false, "", system_bitness(prefix_path, wine_bin_path, creation_bit)).server
+                                                  : get_wineserver_executable_location(wine_bin_path);
   }
   catch (const std::runtime_error&)
   {
@@ -473,10 +492,13 @@ Helper::wait_until_wineserver_is_terminated(const string& prefix_path, const str
   std::vector<string> environment_storage;
   for (char** variable = environ; variable != nullptr && *variable != nullptr; ++variable)
   {
-    if (!string(*variable).starts_with("WINEPREFIX="))
+    const std::string_view entry(*variable);
+    if (!entry.starts_with("WINEPREFIX=") && !(creation_bit && entry.starts_with("WINEARCH=")))
       environment_storage.emplace_back(*variable);
   }
   environment_storage.emplace_back("WINEPREFIX=" + prefix_path);
+  if (creation_bit)
+    environment_storage.emplace_back(*creation_bit == BottleTypes::Bit::win32 ? "WINEARCH=win32" : "WINEARCH=win64");
   std::vector<char*> environment;
   environment.reserve(environment_storage.size() + 1);
   std::transform(environment_storage.begin(), environment_storage.end(), std::back_inserter(environment),
@@ -602,24 +624,12 @@ std::set<string> Helper::running_prefixes()
 int Helper::determine_wine_executable()
 {
   // Prefer the unified binary when both are installed.
-  if (exec("command -v " + WineExecutable).first == 0)
+  if (!Glib::find_program_in_path(WineExecutable).empty())
     return 0;
-  return exec("command -v " + WineExecutable64).first == 0 ? 1 : -1;
+  return Glib::find_program_in_path(WineExecutable64).empty() ? -1 : 1;
 }
 
-/**
- * \brief Retrieve the Wine executable (full path if applicable)
- *
- * The unified "wine" binary is preferred by default because it runs BOTH 32-bit and 64-bit prefixes
- * (even a 32-bit ELF wine binary can create and run a WINEARCH=win64 prefix). The "wine64" binary is
- * more restrictive (64-bit only, no 32-bit application support), so it is only used when the caller
- * explicitly opts in via prefer_wine64 (a per-bottle setting). When wine64 is preferred but not present,
- * this gracefully falls back to the plain "wine" binary (so an opt-in without a wine64 binary never fails).
- *
- * \param prefer_wine64 When true, prefer the wine64 binary if present (per-bottle opt-in, default false)
- * \param wine_bin_path (Optionally) Custom Wine binary directory of a Wine runner
- * \return Wine binary location
- */
+// Basic launcher lookup for runner discovery, before a bottle is selected.
 string Helper::get_wine_executable_location(bool prefer_wine64, const string& wine_bin_path)
 {
   if (!wine_bin_path.empty())
@@ -641,26 +651,9 @@ string Helper::get_wine_executable_location(bool prefer_wine64, const string& wi
     }
     return wine64_path;
   }
-  else
-  {
-    // System Wine: use "wine64" only when the user opted in and a wine64 binary is actually on PATH,
-    // otherwise gracefully fall back to the plain "wine" binary.
-    // The PATH lookup spawns a subprocess while this is called from the GUI thread on every bottle
-    // selection, so the (static) outcome is only determined once per session.
-    if (prefer_wine64)
-    {
-      static const bool has_system_wine64 = []()
-      {
-        const auto& [exit_code, _] = exec("command -v " + WineExecutable64);
-        return exit_code == 0;
-      }();
-      if (has_system_wine64)
-      {
-        return WineExecutable64;
-      }
-    }
-    return WineExecutable;
-  }
+  if (prefer_wine64 && !Glib::find_program_in_path(WineExecutable64).empty())
+    return WineExecutable64;
+  return WineExecutable;
 }
 
 /**
@@ -766,32 +759,22 @@ string Helper::shell_quote(const string& value)
   return quoted;
 }
 
-/**
- * \brief Build the runner-specific portion of a Wine/Proton command.
- */
-string Helper::build_runner_environment(bool prefer_wine64, const string& wine_bin_path)
-{
-  const string clean_environment = "env -u WINE -u WINESERVER -u WINELOADER ";
-  if (is_geproton_runner(wine_bin_path))
-    return clean_environment;
+static const string clean_runner_environment = "env -u WINE -u WINESERVER -u WINELOADER ";
 
-  auto resolve_executable = [](const string& executable)
-  {
-    const string resolved = executable.find('/') == string::npos ? Glib::find_program_in_path(executable) : executable;
-    if (resolved.empty() && executable == WineServerExecutable)
-      throw std::runtime_error("WineGUI could not find wineserver on PATH.\n"
-                               "Install or repair system Wine so both wine and wineserver are available.");
-    if (resolved.empty() || !file_exists(resolved) || access(resolved.c_str(), X_OK) != 0)
-      throw std::runtime_error("Could not execute the selected Wine installation: " + executable +
-                               "\nInstall or repair this Wine installation, or select another runner.");
-    return resolved;
-  };
-  const string wine = resolve_executable(get_wine_executable_location(prefer_wine64, wine_bin_path));
-  const string wineserver = resolve_executable(get_wineserver_executable_location(wine_bin_path));
-  return clean_environment + "WINE=" + shell_quote(wine) + " WINELOADER=" + shell_quote(wine) + " WINESERVER=" + shell_quote(wineserver) + " ";
+string Helper::runner_environment(const WineExecutables& wine)
+{
+  return clean_runner_environment + "WINE=" + shell_quote(wine.loader) + " WINELOADER=" + shell_quote(wine.loader) +
+         " WINESERVER=" + shell_quote(wine.server) + " ";
 }
 
-string Helper::build_runner_command(bool prefer_wine64, const string& wine_bin_path, const string& program)
+string Helper::build_runner_environment(bool prefer_wine64, const string& wine_bin_path, std::optional<BottleTypes::Bit> bit)
+{
+  if (is_geproton_runner(wine_bin_path))
+    return clean_runner_environment;
+  return runner_environment(resolve_wine(prefer_wine64, wine_bin_path, bit));
+}
+
+string Helper::build_runner_command(bool prefer_wine64, const string& wine_bin_path, const string& program, std::optional<BottleTypes::Bit> bit)
 {
   if (const std::optional<string> proton_root = find_geproton_root(wine_bin_path))
   {
@@ -802,9 +785,8 @@ string Helper::build_runner_command(bool prefer_wine64, const string& wine_bin_p
     return build_runner_environment(false, wine_bin_path) + "PROTONPATH=" + shell_quote(proton_root.value()) + " PROTON_VERB=run " +
            shell_quote(get_umu_executable_location()) + " " + program;
   }
-  const string executable = get_wine_executable_location(prefer_wine64, wine_bin_path);
-  const string executable_path = executable.find('/') == string::npos ? Glib::find_program_in_path(executable) : executable;
-  return build_runner_environment(prefer_wine64, wine_bin_path) + shell_quote(executable_path) + " " + program;
+  const auto wine = resolve_wine(prefer_wine64, wine_bin_path, bit);
+  return runner_environment(wine) + shell_quote(wine.loader) + " " + program;
 }
 
 string Helper::build_wine_launch_command(const string& command, bool is_msi_file)
@@ -818,7 +800,7 @@ string Helper::build_wine_launch_command(const string& command, bool is_msi_file
 /**
  * \brief Build a winetricks command for the selected runner.
  */
-string Helper::build_winetricks_command(const string& wine_bin_path, const string& arguments, bool prefer_wine64)
+string Helper::build_winetricks_command(const string& wine_bin_path, const string& arguments, bool prefer_wine64, std::optional<BottleTypes::Bit> bit)
 {
   if (const std::optional<string> proton_root = find_geproton_root(wine_bin_path))
   {
@@ -831,7 +813,12 @@ string Helper::build_winetricks_command(const string& wine_bin_path, const strin
   const auto script = get_winetricks_location();
   if (script.empty())
     throw std::runtime_error("Winetricks is unavailable. Wait for the download to finish or check your connection and restart WineGUI.");
-  return build_runner_environment(prefer_wine64, wine_bin_path) + shell_quote(script) + " " + arguments;
+  const auto wine = resolve_wine(prefer_wine64, wine_bin_path, bit);
+  string environment = runner_environment(wine);
+  // Winetricks inspects the ELF class to distinguish classic and new WoW64.
+  if (!wine.loader_binary.empty())
+    environment += "WINE_BIN=" + shell_quote(wine.loader_binary) + " ";
+  return environment + shell_quote(script) + " " + arguments;
 }
 
 vector<int> Helper::get_allowed_cpu_ids()
@@ -909,11 +896,18 @@ string Helper::apply_cpu_core_limit(const string& command, int cpu_core_limit)
 /**
  * \brief Human-readable executable/backend description for the bottle details tooltip.
  */
-string Helper::get_runner_entrypoint_description(bool prefer_wine64, const string& wine_bin_path)
+string Helper::get_runner_entrypoint_description(bool prefer_wine64, const string& wine_bin_path, std::optional<BottleTypes::Bit> bit)
 {
   if (const std::optional<string> proton_root = find_geproton_root(wine_bin_path))
     return "Managed GE-Proton compatibility environment (" + proton_root.value() + ")";
-  return get_wine_executable_location(prefer_wine64, wine_bin_path);
+  try
+  {
+    return resolve_wine(prefer_wine64, wine_bin_path, bit).loader;
+  }
+  catch (const std::runtime_error& error)
+  {
+    return error.what();
+  }
 }
 
 /**
@@ -937,7 +931,7 @@ string Helper::get_winetricks_location()
 /**
  * \brief Get Wine version from CLI
  * \param[in] wine_64_bit If true use Wine 64-bit binary, false use 32-bit binary
- * \param[in] prefix_path The path to bottle wine directory (only used for the error message)
+ * \param[in] prefix_path Bottle prefix used to select the system loader
  * \param[in] wine_bin_path The path to the Wine binary directory
  * \throws runtime_error we could not determine Wine version
  * \return Return the wine version
@@ -951,7 +945,8 @@ string Helper::get_wine_version(bool wine_64_bit, const string& prefix_path, con
       version.erase(0, string("GE-Proton").size());
     return version;
   }
-  const auto& [exit_code, output] = exec(shell_quote(Helper::get_wine_executable_location(wine_64_bit, wine_bin_path)) + " --version 2>&1");
+  const auto wine = resolve_wine(wine_64_bit, wine_bin_path, system_bitness(prefix_path, wine_bin_path));
+  const auto& [exit_code, output] = exec(runner_environment(wine) + shell_quote(wine.loader) + " --version 2>&1");
   if (exit_code == 0 && !output.empty())
   {
     vector<string> results = split(output, '-');
@@ -969,16 +964,14 @@ string Helper::get_wine_version(bool wine_64_bit, const string& prefix_path, con
       else
       {
         std::cerr << "Error: Couldn't determine Wine version for machine: " << get_folder_name(prefix_path)
-                  << ". Using wine executable: " << Helper::get_wine_executable_location(wine_64_bit, wine_bin_path) << ", output: " << output
-                  << std::endl;
+                  << ". Using wine executable: " << wine.loader << ", output: " << output << std::endl;
         throw std::runtime_error("Could not determine Wine version?\nSomething went wrong.");
       }
     }
     else
     {
-      std::cerr << "Error: Couldn't determine Wine version for machine " << get_folder_name(prefix_path)
-                << ". Using wine executable: " << Helper::get_wine_executable_location(wine_64_bit, wine_bin_path) << ", output: " << output
-                << std::endl;
+      std::cerr << "Error: Couldn't determine Wine version for machine " << get_folder_name(prefix_path) << ". Using wine executable: " << wine.loader
+                << ", output: " << output << std::endl;
       throw std::runtime_error("Could not determine Wine version?\nSomething went wrong.");
     }
   }
@@ -987,8 +980,7 @@ string Helper::get_wine_version(bool wine_64_bit, const string& prefix_path, con
     std::cerr << "Error: Couldn't determine Wine version. No output." << std::endl;
     std::cerr << "Wine Binary path: " << wine_bin_path << std::endl;
     throw std::runtime_error("Could not determine Wine version for machine: " + get_folder_name(prefix_path) + ".\nUsing wine executable: '" +
-                             Helper::get_wine_executable_location(wine_64_bit, wine_bin_path) +
-                             "'.\n\nIs Wine installed correctly or did you provide the correct path for this machine?");
+                             wine.loader + "'.\n\nIs Wine installed correctly or did you provide the correct path for this machine?");
   }
 }
 
@@ -1049,7 +1041,7 @@ void Helper::create_wine_bottle(
     require_umu_available();
   }
   const string runner_program =
-      geproton ? build_runner_command(false, wine_bin_path, "\"\"") : build_runner_command(wine_64_bit, wine_bin_path, "wineboot");
+      geproton ? build_runner_command(false, wine_bin_path, "\"\"") : build_runner_command(wine_64_bit, wine_bin_path, "wineboot", bit);
   string command = "WINEPREFIX=" + shell_quote(prefix_path) + wine_arch + wine_dll_overrides + " " + runner_program;
   const auto& [exit_code, output] = exec(command + " 2>&1");
   // UMU currently exits with status 1 for its intentional empty-command initialization after
@@ -1110,7 +1102,10 @@ void Helper::rename_wine_bottle_folder(const string& current_prefix_path, const 
 
 // Reserve the final path before Wine or the copier can write to it. Only a
 // successful initialization transfers ownership of this directory to the user.
-void Helper::initialize_machine_folder(const string& path, const std::function<void()>& initialize, const std::optional<string>& wine_bin_path)
+void Helper::initialize_machine_folder(const string& path,
+                                       const std::function<void()>& initialize,
+                                       const std::optional<string>& wine_bin_path,
+                                       std::optional<BottleTypes::Bit> creation_bit)
 {
   if (mkdir(path.c_str(), 0700) != 0)
   {
@@ -1137,7 +1132,7 @@ void Helper::initialize_machine_folder(const string& path, const std::function<v
     // Only creation starts Wine. Clones have no server to wait for.
     if (wine_bin_path)
     {
-      const auto result = wait_until_wineserver_is_terminated(path, *wine_bin_path);
+      const auto result = wait_until_wineserver_is_terminated(path, *wine_bin_path, WineServerTimeout, creation_bit);
       if (result == WineServerWaitResult::TimedOut || (result == WineServerWaitResult::LaunchFailed && has_running_wine_application(path, true)))
         throw std::runtime_error(reason + "\nWine is still running. The incomplete folder was kept at " + path);
     }
@@ -1222,33 +1217,28 @@ string Helper::get_folder_name(const string& prefix_path)
  */
 BottleTypes::Bit Helper::get_windows_bitness(const string& prefix_path)
 {
-  string file_path = Glib::build_filename(prefix_path, UserReg);
-
-  string meta_value_name = "arch";
-  string value = Helper::Helper::get_reg_meta_data(file_path, meta_value_name);
-  if (!value.empty())
+  // Wine records the prefix architecture in the registry header. Stop before
+  // the first key so values in the registry cannot masquerade as metadata.
+  for (const auto& registry : {SystemReg, UserReg})
   {
-    if (value.compare("win32") == 0)
+    std::ifstream input(Glib::build_filename(prefix_path, registry));
+    string line;
+    while (std::getline(input, line))
     {
-      return BottleTypes::Bit::win32;
-    }
-    else if (value.compare("win64") == 0)
-    {
-      return BottleTypes::Bit::win64;
-    }
-    else
-    {
-      std::cerr << "Error: Couldn't determine Bottle bitness. Using file path: " << file_path << ", value: " << value << std::endl;
-      throw std::runtime_error("Could not determine Windows system bit (not win32 and not win64, value: " + value +
-                               "), for Wine machine: " + get_folder_name(prefix_path) + "\n\nFull location: " + prefix_path);
+      if (line.ends_with('\r'))
+        line.pop_back();
+      if (line.starts_with("["))
+        break;
+      if (!line.starts_with("#arch="))
+        continue;
+      if (line == "#arch=win32")
+        return BottleTypes::Bit::win32;
+      if (line == "#arch=win64")
+        return BottleTypes::Bit::win64;
+      throw std::runtime_error("Invalid Wine architecture in " + registry + " for machine: " + prefix_path);
     }
   }
-  else
-  {
-    std::cerr << "Error: Couldn't determine Bottle bitness. Using file path: " << file_path << std::endl;
-    throw std::runtime_error("Could not determine Windows system bit, for Wine machine: " + get_folder_name(prefix_path) +
-                             "\n\nFull location: " + prefix_path);
-  }
+  throw std::runtime_error("Could not determine Windows system bit for Wine machine: " + prefix_path);
 }
 
 /**
@@ -1656,10 +1646,18 @@ void Helper::self_update_winetricks()
 
 namespace
 {
-  std::pair<int, string> run_bottle_configuration(const string& prefix_path, bool prefer_wine64, const string& wine_bin_path, const string& command)
+  std::pair<int, string> run_bottle_configuration(const string& prefix_path,
+                                                  bool prefer_wine64,
+                                                  const string& wine_bin_path,
+                                                  const string& command,
+                                                  std::optional<BottleTypes::Bit> creation_bit = std::nullopt)
   {
     int exit_code = 0;
-    string output = Helper::run_program_under_wine(prefer_wine64, prefix_path, 1, command, "", {}, false, true, wine_bin_path, &exit_code);
+    vector<pair<string, string>> environment;
+    if (creation_bit && wine_bin_path.empty())
+      environment.emplace_back("WINEARCH", *creation_bit == BottleTypes::Bit::win32 ? "win32" : "win64");
+    string output = Helper::run_program_under_wine(prefer_wine64, prefix_path, 1, command, "", environment, false, true, wine_bin_path, &exit_code, 0,
+                                                   creation_bit);
     return {exit_code, output};
   }
 }
@@ -1670,12 +1668,16 @@ namespace
  * \param[in] windows Windows version (enum)
  * \throws runtime_error when we could not set the Windows OS version
  */
-void Helper::set_windows_version(const string& prefix_path, BottleTypes::Windows windows, bool prefer_wine64, const string& wine_bin_path)
+void Helper::set_windows_version(const string& prefix_path,
+                                 BottleTypes::Windows windows,
+                                 bool prefer_wine64,
+                                 const string& wine_bin_path,
+                                 std::optional<BottleTypes::Bit> creation_bit)
 {
   if (file_exists(WinetricksExecutable) || is_geproton_runner(wine_bin_path))
   {
     string win = BottleTypes::get_winetricks_string(windows);
-    const auto& [exit_code, output] = run_bottle_configuration(prefix_path, prefer_wine64, wine_bin_path, "winetricks " + win);
+    const auto& [exit_code, output] = run_bottle_configuration(prefix_path, prefer_wine64, wine_bin_path, "winetricks " + win, creation_bit);
     if (exit_code != 0)
     {
       std::cerr << "Error: Couldn't set Windows OS version. Wine prefix path: " << prefix_path << ", Winetricks path: " << WinetricksExecutable
@@ -1700,7 +1702,8 @@ void Helper::set_windows_version(const string& prefix_path, BottleTypes::Windows
  * \param[in] resolution New screen resolution (eg. 1920x1080)
  * \throws runtime_error when we could not set the virtual desktop resolution
  */
-void Helper::set_virtual_desktop(const string& prefix_path, string resolution, bool prefer_wine64, const string& wine_bin_path)
+void Helper::set_virtual_desktop(
+    const string& prefix_path, string resolution, bool prefer_wine64, const string& wine_bin_path, std::optional<BottleTypes::Bit> creation_bit)
 {
   if (file_exists(WinetricksExecutable) || is_geproton_runner(wine_bin_path))
   {
@@ -1726,7 +1729,8 @@ void Helper::set_virtual_desktop(const string& prefix_path, string resolution, b
         resolution = "640x480";
       }
 
-      const auto [exit_code, output] = run_bottle_configuration(prefix_path, prefer_wine64, wine_bin_path, "winetricks vd=" + resolution);
+      const auto [exit_code, output] =
+          run_bottle_configuration(prefix_path, prefer_wine64, wine_bin_path, "winetricks vd=" + resolution, creation_bit);
       if (exit_code != 0)
       {
         std::cerr << "Error: Couldn't set virtual desktop resolution. Wine prefix path: " << prefix_path
@@ -1784,12 +1788,16 @@ void Helper::disable_virtual_desktop(const string& prefix_path, bool prefer_wine
  * \param[in] audio_driver Audio driver to be set
  * \throws runtime_error when we could not set the auditor driver
  */
-void Helper::set_audio_driver(const string& prefix_path, BottleTypes::AudioDriver audio_driver, bool prefer_wine64, const string& wine_bin_path)
+void Helper::set_audio_driver(const string& prefix_path,
+                              BottleTypes::AudioDriver audio_driver,
+                              bool prefer_wine64,
+                              const string& wine_bin_path,
+                              std::optional<BottleTypes::Bit> creation_bit)
 {
   if (file_exists(WinetricksExecutable) || is_geproton_runner(wine_bin_path))
   {
     string audio = BottleTypes::get_winetricks_string(audio_driver);
-    const auto& [exit_code, output] = run_bottle_configuration(prefix_path, prefer_wine64, wine_bin_path, "winetricks sound=" + audio);
+    const auto& [exit_code, output] = run_bottle_configuration(prefix_path, prefer_wine64, wine_bin_path, "winetricks sound=" + audio, creation_bit);
     if (exit_code != 0)
     {
       std::cerr << "Error: Couldn't set audio driver. Wine prefix path: " << prefix_path << ", Winetricks path: " << WinetricksExecutable
@@ -2313,9 +2321,10 @@ string Helper::build_desktop_exec_line(bool wine_64_bit,
   if (is_geproton_runner(wine_bin_path) && get_windows_bitness(prefix_path) == BottleTypes::Bit::win32)
     throw std::runtime_error("GE-Proton supports only 64-bit WineGUI bottles. Use a regular Wine runner for a true 32-bit bottle.");
 
+  const auto bit = system_bitness(prefix_path, wine_bin_path);
   const string runner_command = command.ends_with("winetricks --gui -q")
-                                    ? build_winetricks_command(wine_bin_path, "--gui -q", wine_64_bit)
-                                    : build_runner_command(wine_64_bit, wine_bin_path, build_wine_launch_command(command));
+                                    ? build_winetricks_command(wine_bin_path, "--gui -q", wine_64_bit, bit)
+                                    : build_runner_command(wine_64_bit, wine_bin_path, build_wine_launch_command(command), bit);
   shell_command += apply_cpu_core_limit(runner_command, effective_cpu_core_limit);
 
   // Desktop Exec is an argument vector, not a shell command. Decode our shell quoting,
@@ -3174,42 +3183,6 @@ vector<string> Helper::get_reg_keys_value_data_filter_ignore(const string& file_
     throw std::runtime_error("Could not open registry file!");
   }
   return keys;
-}
-
-/**
- * \brief Get a meta value from the registry from disk
- * \param[in] file_path      File of registry
- * \param[in] meta_value_name Specifies the registry value name (eg. arch)
- * \throws runtime_error when we couldn't load the Windows registry
- * \return Data of value name
- */
-string Helper::get_reg_meta_data(const string& file_path, const string& meta_value_name)
-{
-  string output;
-  output.reserve(10);
-  auto lines = get_reg_file_lines(file_path);
-  if (lines)
-  {
-    string meta_pattern = "#" + meta_value_name + "=";
-    for (const string& line : *lines)
-    {
-      std::size_t pos = line.find(meta_pattern);
-      if (pos != std::string::npos)
-      {
-        output = line.substr(pos + meta_pattern.size());
-        // Remove quotes
-        output.erase(std::remove(output.begin(), output.end(), '\"'), output.end());
-        break;
-      }
-    }
-  }
-  else
-  {
-    std::cerr << "Error: Couldn't open registry file during get_reg_meta_data(). Trying to read from file: " << file_path
-              << "(using meta value name: " << meta_value_name << ")" << std::endl;
-    throw std::runtime_error("Could not open registry file!");
-  }
-  return output;
 }
 
 /**

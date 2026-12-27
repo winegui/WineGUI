@@ -430,7 +430,6 @@ void BottleManager::new_bottle(SignalController* caller,
         prefix_path,
         [&]
         {
-          // The plain wine binary supports both architectures. wine64 is an Edit option.
           Helper::create_wine_bottle(false, prefix_path, bit, disable_gecko_mono, wine_bin_path);
           if (bit == BottleTypes::Bit::win64 && Helper::is_geproton_runner(wine_bin_path))
           {
@@ -438,11 +437,11 @@ void BottleManager::new_bottle(SignalController* caller,
             marker << Helper::find_geproton_root(wine_bin_path).value() << '\n';
           }
 
-          Helper::set_windows_version(prefix_path, windows_version, false, wine_bin_path);
+          Helper::set_windows_version(prefix_path, windows_version, false, wine_bin_path, bit);
           if (!virtual_desktop_resolution.empty())
-            Helper::set_virtual_desktop(prefix_path, virtual_desktop_resolution, false, wine_bin_path);
+            Helper::set_virtual_desktop(prefix_path, virtual_desktop_resolution, false, wine_bin_path, bit);
           if (audio != WineDefaults::AudioDriver)
-            Helper::set_audio_driver(prefix_path, audio, false, wine_bin_path);
+            Helper::set_audio_driver(prefix_path, audio, false, wine_bin_path, bit);
 
           auto config = BottleConfigFile::get_default_config(prefix_path);
           config.name = name;
@@ -450,9 +449,9 @@ void BottleManager::new_bottle(SignalController* caller,
           if (!BottleConfigFile::write_config_file(prefix_path, config, {}))
             throw std::runtime_error("Could not save the machine configuration.");
         },
-        wine_bin_path.raw());
+        wine_bin_path.raw(), bit);
 
-    Helper::wait_until_wineserver_is_terminated(prefix_path, wine_bin_path);
+    Helper::wait_until_wineserver_is_terminated(prefix_path, wine_bin_path, Helper::WineServerTimeout, bit);
   }
   catch (const std::exception& error)
   {
@@ -545,7 +544,7 @@ void BottleManager::update_bottle(SignalController* caller,
       {
         // Validate the requested installation before saving configuration or changing the prefix.
         if (prefix_mutation_requested)
-          Helper::build_runner_environment(use_wine64, wine_bin_path);
+          Helper::build_runner_environment(use_wine64, wine_bin_path, Helper::get_windows_bitness(prefix_path));
         if (runner_changed && Helper::is_geproton_runner(previous_config.wine_bin_path) && Helper::has_running_wine_application(prefix_path, true))
           throw std::runtime_error("Close this bottle's Proton processes before changing its runner.");
         if (runner_changed && Helper::has_running_wine_application(prefix_path, true) &&
@@ -2027,7 +2026,6 @@ string BottleManager::get_wine_version(const string& prefix_path, const string& 
   string wine_version = "?";
   try
   {
-    // Use the per-bottle wine64 opt-in (runners ignore it and prefer the unified wine binary anyway)
     wine_version = Helper::get_wine_version(use_wine64, prefix_path, wine_bin_path);
   }
   catch (const std::runtime_error& error)

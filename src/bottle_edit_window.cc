@@ -187,10 +187,8 @@ void BottleEditWindow::create_layout()
   description_text_view.set_hexpand(true);
   virtual_desktop_check.set_tooltip_text("Run applications inside a virtual desktop");
   enable_logging_check.set_tooltip_text("Enable output logging to disk");
-  use_wine64_check.set_tooltip_text("Advanced: prefer the wine64 binary over the regular wine binary when it is available.\n"
-                                    "Leave this off unless you know you need it. The wine64 binary can only run 64-bit "
-                                    "applications, so 32-bit applications will no longer work in this machine.\n"
-                                    "When no wine64 binary is present, the regular wine binary is used instead.");
+  use_wine64_check.set_tooltip_text("Prefer wine64 when available. Otherwise, use wine.\n"
+                                    "A 64-bit machine can run 32-bit applications if its Wine runner supports WoW64.");
   int available_cpu_count = 1;
   try
   {
