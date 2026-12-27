@@ -31,8 +31,8 @@
 
 namespace
 {
-  // Older machines already have a freshly generated default ID. Keep it only
-  // when the file has no valid UUID, and persist it before recording history.
+  // The caller starts with a fresh UUID. Return true if we need to save it
+  // because the machine has no valid ID on disk.
   bool read_library(Glib::KeyFile& file, MachineLibrary& library)
   {
     const auto id = file.has_key("General", "MachineId") ? file.get_value("General", "MachineId") : Glib::ustring{};
@@ -55,6 +55,7 @@ namespace
         std::cerr << "Could not read favourites: " << error.what() << std::endl;
       }
     }
+
     return assigned;
   }
 
@@ -80,12 +81,15 @@ namespace
   {
     namespace fs = std::filesystem;
     fs::path source;
+
     if (const auto owner = owners.find(id); owner != owners.end())
       source = owner->second;
     else
     {
+      // MachineFolder comes from the INI file. Only accept a single sibling name.
       if (folder.empty() || folder == prefix.filename() || folder != folder.filename() || folder == "." || folder == "..")
         return false;
+
       source = prefix.parent_path() / folder;
       std::error_code error;
       if (!fs::is_regular_file(source / "winegui.ini", error))
@@ -93,10 +97,15 @@ namespace
       if (!BottleConfigFile::matches_machine({id, source.string()}))
         return false;
     }
+
+    // Two paths can point to one machine. Two distinct machines, however,
+    // need separate configuration files before we can change either UUID.
     if (fs::equivalent(source, prefix))
       return false;
+
     if (fs::is_symlink(prefix / "winegui.ini") || fs::equivalent(prefix / "winegui.ini", source / "winegui.ini"))
       throw std::runtime_error("A copied machine needs its own independent winegui.ini.");
+
     return true;
   }
 }
@@ -114,6 +123,7 @@ bool BottleConfigFile::matches_machine(const MachineIdentity& target)
 {
   if (target.prefix.empty() || !g_uuid_string_is_valid(target.machine_id.c_str()))
     return false;
+
   try
   {
     auto file = Glib::KeyFile::create();
@@ -132,6 +142,7 @@ bool BottleConfigFile::read_shortcuts(const MachineIdentity& target, BottleConfi
 {
   if (!matches_machine(target))
     return false;
+
   std::tie(config, apps) = read_config_file(target.prefix);
   return config.load_error.empty() && config.library.machine_id == target.machine_id &&
          std::ranges::none_of(apps, [](const auto& app) { return app.second.id.empty(); });
@@ -152,6 +163,7 @@ bool BottleConfigFile::write_favourites(const std::string& prefix_path, const Ma
     file->load_from_file(path, Glib::KeyFile::Flags::KEEP_COMMENTS | Glib::KeyFile::Flags::KEEP_TRANSLATIONS);
     if (library.machine_id.empty() || file->get_string("General", "MachineId").raw() != library.machine_id)
       return false;
+
     set_favourites(*file, library.favourites);
     return file->save_to_file(path);
   }
@@ -202,25 +214,28 @@ bool BottleConfigFile::write_config_file(const std::string& prefix_path,
     keyfile->set_string("General", "MachineFolder", Glib::path_get_basename(prefix_path));
     keyfile->set_string("General", "Name", bottle_config.name);
     keyfile->set_string("General", "Description", bottle_config.description);
+
     keyfile->set_string("Wine", "BinaryPath", bottle_config.wine_bin_path);
     keyfile->set_boolean("Wine", "UseWine64", bottle_config.use_wine64);
     keyfile->set_integer("Performance", "CpuCoreLimit", bottle_config.cpu_core_limit);
     keyfile->set_boolean("Logging", "Enabled", bottle_config.logging_enabled);
     keyfile->set_integer("Logging", "DebugLevel", bottle_config.debug_log_level);
-    // Iterate over the key/value environment variable pairs (if present)
+
     for (const auto& [key, value] : bottle_config.env_vars)
     {
       keyfile->set_string("EnvironmentVariables", key, value);
     }
+
+    // Renumber the INI groups after deletions. Favourites and history follow
+    // the stable application ID even when the group number changes.
     std::set<std::string> ids;
-    // Save custom application list (if present)
     for (int i = 0; const auto& [_, app_data] : app_list)
     {
-      // Instead of reusing the key, we will reindex if needed (starting from 0)
       std::string group_name = "Application." + std::to_string(i);
       keyfile->set_string(group_name, "Name", app_data.name);
       keyfile->set_string(group_name, "Description", app_data.description);
       keyfile->set_string(group_name, "Command", app_data.command);
+
       const auto app_id = app_data.id.empty() ? new_id() : app_data.id;
       keyfile->set_string(group_name, "Id", app_id);
       ids.insert(app_id);
@@ -240,9 +255,10 @@ bool BottleConfigFile::write_config_file(const std::string& prefix_path,
 }
 
 /**
- * \brief Read wine bottle config file from disk
+ * \brief Load the machine configuration and persist any necessary migrations.
  * \param prefix_path Wine prefix path
- * \return Tuple of: 1. Wine Bottle Config data 2. Application list
+ * \param owners Optional map of machine IDs to prefixes seen during this discovery pass
+ * \return Machine settings and custom applications
  */
 std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::read_config_file(const std::string& prefix_path, MachineOwners* owners)
 {
@@ -275,31 +291,38 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
     {
       if (!std::filesystem::is_regular_file(file_path))
         throw std::runtime_error("Expected a regular configuration file.");
+
       auto keyfile = Glib::KeyFile::create();
       keyfile->load_from_file(file_path, Glib::KeyFile::Flags::KEEP_COMMENTS | Glib::KeyFile::Flags::KEEP_TRANSLATIONS);
 
       const int config_version = detect_config_version(keyfile);
       if (config_version < CONFIG_VERSION_LEGACY || config_version > CONFIG_VERSION_CURRENT)
         throw std::runtime_error("Unsupported configuration version " + std::to_string(config_version) + ".");
+
       bool needs_save = migrate_config(keyfile, config_version);
+
       const auto description = [&](const Glib::ustring& group)
       { return keyfile->has_key(group, "Description") ? keyfile->get_string(group, "Description") : Glib::ustring{}; };
 
       bottle_config.name = keyfile->get_string("General", "Name");
       bottle_config.description = description("General");
       bottle_config.wine_bin_path = keyfile->get_string("Wine", "BinaryPath");
-      // Tolerate a missing key (eg. a hand-edited config): throwing here would discard the whole
-      // config file, including the name, description, environment variables and application list
+
+      // Keep the defaults if a hand-edited file omits either optional setting.
       if (keyfile->has_group("Wine") && keyfile->has_key("Wine", "UseWine64"))
         bottle_config.use_wine64 = keyfile->get_boolean("Wine", "UseWine64");
       if (keyfile->has_group("Performance") && keyfile->has_key("Performance", "CpuCoreLimit"))
         bottle_config.cpu_core_limit = std::max(0, keyfile->get_integer("Performance", "CpuCoreLimit"));
+
       bottle_config.logging_enabled = keyfile->get_boolean("Logging", "Enabled");
       bottle_config.debug_log_level = keyfile->get_integer("Logging", "DebugLevel");
       bottle_config.config_version = config_version;
 
       auto& library = bottle_config.library;
       bool assigned_machine_id = read_library(*keyfile, library);
+
+      // Check the previous folder before updating it. A copy needs its own
+      // launch history but keeps the original shortcuts and favourites.
       const auto folder = Glib::path_get_basename(prefix_path);
       const auto previous = keyfile->has_key("General", "MachineFolder") ? keyfile->get_string("General", "MachineFolder").raw() : std::string{};
       if (owners && !assigned_machine_id && is_machine_copy(prefix_path, library.machine_id, previous, *owners))
@@ -308,13 +331,13 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
         keyfile->set_string("General", "MachineId", library.machine_id);
         assigned_machine_id = true;
       }
+
       if ((owners || needs_save) && previous != folder && !std::filesystem::is_symlink(prefix_path))
       {
         keyfile->set_string("General", "MachineFolder", folder);
         needs_save = true;
       }
 
-      // Retrieve environment variables (if present)
       if (keyfile->has_group("EnvironmentVariables"))
       {
         auto keys = keyfile->get_keys("EnvironmentVariables");
@@ -330,6 +353,7 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
             // sequences literally and rewrite them using the normal string codec.
             if (error.code() != Glib::KeyFileError::Code::INVALID_VALUE)
               throw;
+
             const auto value = keyfile->get_value("EnvironmentVariables", key);
             keyfile->set_string("EnvironmentVariables", key, value);
             bottle_config.env_vars.emplace_back(key, value);
@@ -338,7 +362,7 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
         }
       }
 
-      // Retrieve applications (if present)
+      // Track which rows receive a new ID so a failed save can discard only those IDs.
       std::set<std::string> ids;
       std::vector<int> assigned_ids;
       auto groups = keyfile->get_groups();
@@ -351,6 +375,7 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
           auto& app = app_list.at(i);
           if (keyfile->has_key(group, "Id"))
             app.id = keyfile->get_string(group, "Id");
+
           if (app.id.empty() || !ids.insert(app.id).second)
           {
             app.id = new_id();
@@ -365,6 +390,7 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
       const bool pruned = prune_missing_shortcuts(library, ids);
       if (pruned)
         set_favourites(*keyfile, library.favourites);
+
       // Commit migrations only after every required field has been read.
       // Saving the loaded key file preserves comments and unrelated settings.
       bool saved = true;
@@ -381,8 +407,10 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
           std::cerr << "Could not persist machine library: " << error.what() << std::endl;
         }
       }
+
       if (saved)
         bottle_config.config_version = CONFIG_VERSION_CURRENT;
+
       // A transient ID must never become a persisted favourite or launch reference.
       if (!saved && assigned_machine_id)
         library.machine_id.clear();
@@ -402,6 +430,7 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
 
   if (owners && !bottle_config.library.machine_id.empty())
     owners->try_emplace(bottle_config.library.machine_id, prefix_path);
+
   return std::make_tuple(bottle_config, app_list);
 }
 
@@ -488,14 +517,20 @@ bool BottleConfigFile::migrate_config(Glib::RefPtr<Glib::KeyFile>& keyfile, int 
   if (from_version < 5 && keyfile->has_group("EnvironmentVariables"))
   {
     const bool development = from_version == 4 && keyfile->has_key("General", "MachineId");
+
     // KeyFile can return a key more than once. Encode its effective value once.
     const auto keys = keyfile->get_keys("EnvironmentVariables");
     for (const auto& key : std::set<Glib::ustring>(keys.begin(), keys.end()))
     {
       const auto raw = keyfile->get_value("EnvironmentVariables", key).raw();
+
+      // A single backslash after the drive letter or UNC server name
+      // identifies a raw path even when every escape is valid to GLib.
       const bool raw_drive = raw.size() >= 3 && g_ascii_isalpha(raw[0]) && raw[1] == ':' && raw[2] == '\\' && (raw.size() == 3 || raw[3] != '\\');
+
       const auto share = raw.find('\\', 2);
       const bool raw_unc = raw.starts_with("\\\\") && share != std::string::npos && share > 2 && share + 1 < raw.size() && raw[share + 1] != '\\';
+
       if (!development || raw_drive || raw_unc)
         keyfile->set_string("EnvironmentVariables", key, raw);
     }
