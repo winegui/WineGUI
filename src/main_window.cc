@@ -118,7 +118,7 @@ MainWindow::MainWindow()
 
   add_app_list_button.signal_clicked().connect(show_add_app_window);
   refresh_app_list_button.signal_clicked().connect(sigc::mem_fun(*this, &MainWindow::on_refresh_app_list_button_clicked));
-  app_list_search_entry.signal_search_changed().connect(sigc::mem_fun(*this, &MainWindow::render_apps));
+  app_list_search_entry.signal_search_changed().connect(sigc::mem_fun(*this, &MainWindow::filter_apps));
 
   bottles_context_menu.set_menu_model(machine_actions_menu());
   // Parent the popover to the (stable) scrolled window rather than the list box itself: the list box
@@ -250,7 +250,6 @@ void MainWindow::reset_detailed_info()
   audio_driver_label.set_text("");
   virtual_desktop_label.set_text("");
   description_label.set_text("");
-  app_list_search_entry.set_text("");
   update_status();
   // Disable actions
   set_machine_actions_enabled(false);
@@ -263,6 +262,7 @@ void MainWindow::reset_application_list()
 {
   redraw.disconnect();
   entries.clear();
+  app_groups.clear();
   while (auto child = groups.get_first_child())
     groups.remove(*child);
   while (auto child = recent.get_first_child())
@@ -552,13 +552,14 @@ void MainWindow::on_exec_failure()
  */
 void MainWindow::on_bottle_row_clicked(Gtk::ListBoxRow* row)
 {
+  // Release search focus before a broken configuration disables the panel.
+  app_list_search_entry.set_visible(false);
   auto current_bottle = dynamic_cast<BottleItem*>(row);
   if (current_bottle)
   {
     center_scroll.get_vadjustment()->set_value(0);
     set_detailed_info(*current_bottle);
     set_application_list(*current_bottle);
-    app_list_search_entry.set_visible(false);
   }
   else
   {

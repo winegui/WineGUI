@@ -167,6 +167,16 @@ protected:
     string group, key;
   };
   std::vector<Entry> entries;
+  struct AppGroup
+  {
+    string name;
+    Gtk::Box& header;
+    Gtk::ToggleButton& toggle;
+    Gtk::Label& title;
+    std::vector<std::pair<Gtk::Widget*, Glib::ustring>> rows;
+  };
+  std::vector<AppGroup> app_groups;
+  Gtk::Label no_matches{"No matching applications"};
   std::set<string> collapsed;
   std::vector<string> history;
   string history_path;
@@ -184,6 +194,7 @@ protected:
   void record_launch(const string& path, const string& key, double started);
   void add_app_actions(Gtk::Box& parent, Gtk::MenuButton& opener, const Entry& item, bool is_recent, bool runnable);
   void render_apps();
+  void filter_apps();
   void render_recent();
   Gtk::Widget& app_row(const Entry& entry, bool is_recent);
   void launch(const Entry& entry);

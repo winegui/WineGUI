@@ -340,29 +340,28 @@ void MainWindow::add_app_actions(Gtk::Box& parent, Gtk::MenuButton& opener, cons
 
 void MainWindow::render_apps()
 {
+  app_groups.clear();
   clear_box(groups);
   const auto* machine = selected_machine();
   if (!machine)
     return;
   const auto& favourites = machine->library.favourites;
-  auto search = app_list_search_entry.get_text().casefold();
   for (string group : {"Favourites", "Custom", "Detected", "Wine tools"})
   {
     auto list = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL);
     auto header = Gtk::make_managed<Gtk::Box>();
     groups.append(*header);
     groups.append(*list);
-    int count = 0;
+    std::vector<std::pair<Gtk::Widget*, Glib::ustring>> rows;
     for (const auto& item : entries)
     {
       if (group == "Favourites" ? !favourites.contains(item.key) : group != item.group)
         continue;
-      if (Glib::ustring(item.data.name + " " + item.data.description).casefold().find(search) == Glib::ustring::npos)
-        continue;
-      list->append(app_row(item, false));
-      ++count;
+      auto& row = app_row(item, false);
+      list->append(row);
+      rows.emplace_back(&row, Glib::ustring(item.data.name + " " + item.data.description).casefold());
     }
-    if (!count)
+    if (rows.empty())
     {
       groups.remove(*header);
       groups.remove(*list);
@@ -373,7 +372,8 @@ void MainWindow::render_apps()
     toggle->add_css_class("wg-group");
     toggle->set_hexpand(true);
     auto content = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
-    row_label(*content, group + "  " + std::to_string(count)).add_css_class("heading");
+    auto& title = row_label(*content, "");
+    title.add_css_class("heading");
     auto arrow = Gtk::make_managed<Gtk::Image>();
     content->append(*arrow);
     toggle->set_child(*content);
@@ -391,21 +391,42 @@ void MainWindow::render_apps()
       list->set_visible(open);
       arrow->set_from_icon_name(open ? "pan-down-symbolic" : "pan-end-symbolic");
     };
-    toggle->set_active(!search.empty() || !collapsed.contains(group));
-    expand(toggle->get_active());
-    toggle->signal_toggled().connect(
-        [this, toggle, group, expand]()
+    expand(false);
+    toggle->signal_toggled().connect([toggle, expand]() { expand(toggle->get_active()); });
+    // Expanding search results must not overwrite the user's collapsed groups.
+    toggle->signal_clicked().connect(
+        [this, toggle, group]()
         {
-          bool open = toggle->get_active();
-          expand(open);
-          if (open)
+          if (toggle->get_active())
             collapsed.erase(group);
           else
             collapsed.insert(group);
         });
+    app_groups.push_back({group, *header, *toggle, title, std::move(rows)});
   }
-  if (!groups.get_first_child())
-    groups.append(*Gtk::make_managed<Gtk::Label>("No matching applications"));
+  groups.append(no_matches);
+  filter_apps();
+}
+
+void MainWindow::filter_apps()
+{
+  const auto search = app_list_search_entry.get_text().casefold();
+  bool any = false;
+  for (auto& group : app_groups)
+  {
+    int count = 0;
+    for (const auto& [row, text] : group.rows)
+    {
+      const bool match = search.empty() || text.find(search) != Glib::ustring::npos;
+      row->set_visible(match);
+      count += match;
+    }
+    group.header.set_visible(count > 0);
+    group.toggle.set_active(count > 0 && (!search.empty() || !collapsed.contains(group.name)));
+    group.title.set_text(group.name + "  " + std::to_string(count));
+    any |= count > 0;
+  }
+  no_matches.set_visible(!any);
 }
 
 void MainWindow::render_recent()
