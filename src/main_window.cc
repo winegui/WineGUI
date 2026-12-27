@@ -29,6 +29,18 @@
 #include <filesystem>
 #include <iterator>
 
+// Shared by the Machine menu and the context menu on each machine.
+Glib::RefPtr<Gio::Menu> MainWindow::machine_actions_menu()
+{
+  auto actions = Gio::Menu::create();
+  actions->append("Edit", "win.edit_bottle");
+  actions->append("Configure", "win.configure_bottle");
+  actions->append("Clone", "win.clone_bottle");
+  actions->append("Run Program", "win.run");
+  actions->append("Delete Machine", "win.remove_bottle");
+  return actions;
+}
+
 /**
  * \brief Constructor
  */
@@ -108,13 +120,7 @@ MainWindow::MainWindow()
   refresh_app_list_button.signal_clicked().connect(sigc::mem_fun(*this, &MainWindow::on_refresh_app_list_button_clicked));
   app_list_search_entry.signal_search_changed().connect(sigc::mem_fun(*this, &MainWindow::render_apps));
 
-  auto bottles_context_menu_model = Gio::Menu::create();
-  bottles_context_menu_model->append("Edit", "win.edit_bottle");
-  bottles_context_menu_model->append("Configure", "win.configure_bottle");
-  bottles_context_menu_model->append("Clone", "win.clone_bottle");
-  bottles_context_menu_model->append("Run...", "win.run");
-  bottles_context_menu_model->append("Delete", "win.remove_bottle");
-  bottles_context_menu.set_menu_model(bottles_context_menu_model);
+  bottles_context_menu.set_menu_model(machine_actions_menu());
   // Parent the popover to the (stable) scrolled window rather than the list box itself: the list box
   // clears its children on every refresh, which conflicts with a manually-parented popover living inside it.
   bottles_context_menu.set_parent(scrolled_window_bottles_listbox);

@@ -95,7 +95,7 @@ void Application::on_startup()
       auto icon = Gio::Icon::create("edit-cut");
       item->set_icon(icon); // This is not working ;(
       section->append_item(item);
-      section->append_item(Gio::MenuItem::create("Wine Runners...", "app.wine_runners"));
+      section->append_item(Gio::MenuItem::create("Wine Runners", "app.wine_runners"));
       file_menu->append_section(section);
     }
     {
@@ -114,22 +114,14 @@ void Application::on_startup()
     auto machine_menu = Gio::Menu::create();
     {
       auto section = Gio::Menu::create();
-      section->append_item(Gio::MenuItem::create("New", "win.new_bottle")); // Icon: list-add
+      section->append_item(Gio::MenuItem::create("New Machine", "win.new_bottle")); // Icon: list-add
       machine_menu->append_section(section);
     }
+    machine_menu->append_section(MainWindow::machine_actions_menu());
     {
       auto section = Gio::Menu::create();
-      section->append_item(Gio::MenuItem::create("Edit", "win.edit_bottle"));           // Icon: document-edit
-      section->append_item(Gio::MenuItem::create("Run...", "win.run"));                 // Icon: media-playback-start
-      section->append_item(Gio::MenuItem::create("Remove", "win.remove_bottle"));       // Icon: edit-delete
-      section->append_item(Gio::MenuItem::create("Clone", "win.clone_bottle"));         // Icon: edit-copy
-      section->append_item(Gio::MenuItem::create("Configure", "win.configure_bottle")); // Icon: preferences-other
-      machine_menu->append_section(section);
-    }
-    {
-      auto section = Gio::Menu::create();
-      section->append_item(Gio::MenuItem::create("Open C Drive", "win.open_c_drive"));   // Icon: drive-harddisk
-      section->append_item(Gio::MenuItem::create("Open Log File", "win.open_log_file")); // Icon: text-x-generic
+      section->append_item(Gio::MenuItem::create("Open C: Drive", "win.open_c_drive")); // Icon: drive-harddisk
+      section->append_item(Gio::MenuItem::create("Open Log", "win.open_log_file"));     // Icon: text-x-generic
       machine_menu->append_section(section);
     }
     menubar->append_submenu("Machine", machine_menu);

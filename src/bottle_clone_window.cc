@@ -73,12 +73,17 @@ BottleCloneWindow::BottleCloneWindow(Gtk::Window& parent)
   clone_grid.attach(description_scrolled_window, 1, 2);
 
   hbox_buttons.set_halign(Gtk::Align::END);
-  hbox_buttons.append(clone_button);
+  clone_button.add_css_class("suggested-action");
   hbox_buttons.append(cancel_button);
+  hbox_buttons.append(clone_button);
 
   vbox.append(clone_grid);
   vbox.append(hbox_buttons);
   set_child(vbox);
+
+  auto update_clone_button = [this] { clone_button.set_sensitive(!name_entry.get_text().empty() && !folder_name_entry.get_text().empty()); };
+  name_entry.signal_changed().connect(update_clone_button);
+  folder_name_entry.signal_changed().connect(update_clone_button);
 
   // Signals
   cancel_button.signal_clicked().connect(sigc::mem_fun(*this, &BottleCloneWindow::on_cancel_button_clicked));

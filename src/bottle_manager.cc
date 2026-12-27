@@ -38,6 +38,8 @@ namespace
   // Machine folders are direct children of the configured storage directory.
   std::string new_machine_path(const std::string& storage, const Glib::ustring& folder)
   {
+    if (!std::filesystem::path(storage).is_absolute())
+      throw std::runtime_error("Choose a valid storage folder in Preferences.");
     const auto& name = folder.raw();
     if (name.find_first_not_of(" \t\n\r") == string::npos || name == "." || name == ".." || name.contains('/'))
       throw std::runtime_error("Enter a folder name without a path.");
@@ -336,12 +338,13 @@ void BottleManager::update_config_and_bottles(const Glib::ustring& select_bottle
   std::vector<string> bottle_dirs;
   try
   {
-    bottle_dirs = get_bottle_paths();
+    Helper::prepare_machine_storage(bottle_location_);
+    bottle_dirs = Helper::get_bottles_paths(bottle_location_, is_display_default_wine_machine_);
   }
-  catch (const std::runtime_error& error)
+  catch (const std::exception& error)
   {
-    main_window_.show_error_message(error.what());
-    return; // stop
+    main_window_.show_error_message(Glib::ustring(error.what()) + "\n\nChoose a valid storage folder in Preferences.");
+    return;
   }
 
   if (bottle_dirs.size() > 0)
@@ -833,11 +836,11 @@ void BottleManager::delete_bottle(Gtk::Window* parent)
     {
       string prefix_path = active_bottle_->wine_location();
       Glib::ustring windows = BottleTypes::to_string(active_bottle_->windows());
-      // Are you sure?
-      Glib::ustring confirm_message = "Are you sure you want to <b>PERMANENTLY</b> remove machine named '" +
-                                      Glib::Markup::escape_text(Helper::get_folder_name(prefix_path)) + "' running " + windows +
-                                      "?\n\n<i>Note:</i> This action cannot be undone!";
+      const auto confirm_message = "Delete <b>" + Glib::Markup::escape_text(active_bottle_->name()) + "</b> (" + windows +
+                                   ")?\n\nThis permanently deletes the folder <b>" + Glib::Markup::escape_text(prefix_path) +
+                                   "</b> and all its files. This cannot be undone.";
       auto dialog = main_window_.show_question_dialog(parent, confirm_message, true);
+      dialog->set_destructive_action("Delete Machine");
       dialog->signal_response.connect(
           [this, target = active_bottle_->identity()](DialogWindow::ResponseType result)
           {
@@ -1697,11 +1700,9 @@ void BottleManager::install_dot_net(Gtk::Window* parent, const string& version)
 {
   if (is_bottle_not_null())
   {
-    auto dialog =
-        main_window_.show_question_dialog(parent,
-                                          "<i>Important note:</i> Wine Mono &amp; Gecko support is often sufficient enough.\n\nWine Mono will be "
-                                          "<b>uninstalled</b> before native .NET will be installed.\n\nAre you sure you want to continue?",
-                                          true);
+    auto dialog = main_window_.show_question_dialog(parent, "Install .NET in this machine?\n\nWineGUI will uninstall Wine Mono first. "
+                                                            "Applications that depend on Mono may stop working.");
+    dialog->set_destructive_action("Install .NET");
     dialog->signal_response.connect(
         [this, parent, version](DialogWindow::ResponseType result)
         {
@@ -2034,34 +2035,6 @@ string BottleManager::get_wine_version(const string& prefix_path, const string& 
     std::cerr << error.what() << std::endl;
   }
   return wine_version;
-}
-
-/**
- * \brief Get Bottle Paths
- * \throws runtime_error when we can not created a Wine bottle directory or configuration folder could not be found
- * \return Return a map of bottle paths (string) and modification time (in ms)
- */
-std::vector<string> BottleManager::get_bottle_paths()
-{
-  if (!Helper::dir_exists(bottle_location_))
-  {
-    // Create bottle prefix directory if not exist yet
-    if (!Helper::create_dir(bottle_location_))
-    {
-      throw std::runtime_error("Failed to create the Wine bottle directory: " + bottle_location_);
-    }
-  }
-  if (Helper::dir_exists(bottle_location_))
-  {
-    // Continue
-    return Helper::get_bottles_paths(bottle_location_, is_display_default_wine_machine_);
-  }
-  else
-  {
-    throw std::runtime_error("Configuration directory still not found (probably no permissions):\n" + bottle_location_);
-  }
-  // Otherwise empty
-  return std::vector<string>();
 }
 
 /**

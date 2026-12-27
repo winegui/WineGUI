@@ -71,7 +71,7 @@ void MainWindow::show_runner_error(const BottleItem& machine, const Glib::ustrin
   const auto message = action == RunnerAction::Shortcut ? "Could not create a shortcut for " : "Could not launch an application in ";
   auto dialog = Gtk::AlertDialog::create(message + name_label.get_text());
   dialog->set_detail(detail);
-  dialog->set_buttons({"Close", "Choose runner…"});
+  dialog->set_buttons({"Close", "Choose runner"});
   dialog->set_cancel_button(0);
   dialog->set_default_button(0);
   dialog->choose(*this, sigc::track_object(
@@ -292,8 +292,8 @@ void MainWindow::add_app_actions(Gtk::Box& parent, Gtk::MenuButton& opener, cons
     choices->append(*Gtk::make_managed<Gtk::Separator>());
     if (item.group == "Custom")
     {
-      option("document-edit", "Edit shortcut…", [this, item]() { edit_shortcut.emit(item.data); });
-      option("edit-copy", "Duplicate…",
+      option("document-edit", "Edit shortcut", [this, item]() { edit_shortcut.emit(item.data); });
+      option("edit-copy", "Duplicate",
              [this, item]()
              {
                auto copy = item.data;
@@ -304,7 +304,7 @@ void MainWindow::add_app_actions(Gtk::Box& parent, Gtk::MenuButton& opener, cons
     }
     else if (item.group == "Detected")
     {
-      option("edit-copy", "Create custom copy…", [this, item]() { edit_shortcut.emit(item.data); });
+      option("edit-copy", "Create custom copy", [this, item]() { edit_shortcut.emit(item.data); });
     }
     auto export_app = [this, item](bool desktop)
     {
@@ -318,7 +318,7 @@ void MainWindow::add_app_actions(Gtk::Box& parent, Gtk::MenuButton& opener, cons
     if (item.group == "Custom")
     {
       choices->append(*Gtk::make_managed<Gtk::Separator>());
-      option("edit-delete", "Remove shortcut…", [this, item]() { remove_shortcut.emit(item.data.id); })->add_css_class("error");
+      option("edit-delete", "Remove shortcut", [this, item]() { remove_shortcut.emit(item.data.id); })->add_css_class("error");
     }
   }
   row->append(*menu);

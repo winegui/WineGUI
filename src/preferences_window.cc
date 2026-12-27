@@ -20,6 +20,7 @@
  */
 #include "preferences_window.h"
 #include "general_config_file.h"
+#include "helper.h"
 #include "window_keys.h"
 
 namespace
@@ -129,10 +130,12 @@ PreferencesWindow::PreferencesWindow(Gtk::Window& parent)
   hbox_buttons.set_margin_top(10);
   hbox_buttons.set_margin_end(20);
   hbox_buttons.set_margin_bottom(14);
-  hbox_buttons.append(save_button);
+  save_button.add_css_class("suggested-action");
   hbox_buttons.append(cancel_button);
+  hbox_buttons.append(save_button);
   vbox.append(hbox_buttons);
   set_child(vbox);
+  set_default_widget(save_button);
 
   // Signals
   select_folder_button.signal_clicked().connect(sigc::mem_fun(*this, &PreferencesWindow::on_select_folder));
@@ -232,6 +235,16 @@ void PreferencesWindow::on_save_button_clicked()
   // Save preferences to disk
   GeneralConfigData general_config;
   general_config.default_folder = gtk_editable_get_text(GTK_EDITABLE(default_folder_entry));
+  try
+  {
+    Helper::prepare_machine_storage(general_config.default_folder);
+  }
+  catch (const std::runtime_error& error)
+  {
+    error_dialog_.show_message(error.what());
+    return;
+  }
+
   general_config.display_default_wine_machine = adw_switch_row_get_active(display_default_wine_machine_switch);
   general_config.enable_logging_stderr = adw_switch_row_get_active(enable_logging_stderr_switch);
   general_config.check_for_updates_startup = adw_switch_row_get_active(check_for_updates_switch);

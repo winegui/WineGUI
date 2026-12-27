@@ -61,6 +61,7 @@ public:
   // Singleton
   static Helper& get_instance();
 
+  static void prepare_machine_storage(const string& path);
   static vector<string> get_bottles_paths(const string& dir_path, bool display_default_wine_machine);
   static string run_program(const string& prefix_path,
                             int debug_log_level,

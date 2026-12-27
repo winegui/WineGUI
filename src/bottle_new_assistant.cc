@@ -104,6 +104,7 @@ BottleNewAssistant::BottleNewAssistant()
   cancel_button.set_hexpand(true);
   cancel_button.set_halign(Gtk::Align::START);
   actions.append(back_button);
+  next_button.add_css_class("suggested-action");
   actions.append(next_button);
   layout->append(actions);
 

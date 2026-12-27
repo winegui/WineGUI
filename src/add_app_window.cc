@@ -51,10 +51,17 @@ AddAppWindow::AddAppWindow(Gtk::Window& parent)
 
   create_layout();
 
-  auto clear_error = [this] { error_label.set_visible(false); };
-  command_entry.signal_changed().connect(clear_error);
-  name_entry.signal_changed().connect(clear_error);
-  description_entry.signal_changed().connect(clear_error);
+  auto update_form = [this]
+  {
+    error_label.set_visible(false);
+    save_button.set_sensitive(!command_entry.get_text().empty() && !name_entry.get_text().empty());
+  };
+  for (auto* entry : {&command_entry, &name_entry, &description_entry})
+  {
+    entry->set_activates_default(true);
+    entry->signal_changed().connect(update_form);
+  }
+  update_form();
   select_executable_button.signal_clicked().connect(sigc::mem_fun(*this, &AddAppWindow::on_select_file));
   cancel_button.signal_clicked().connect(sigc::mem_fun(*this, &AddAppWindow::on_cancel_button_clicked));
   save_button.signal_clicked().connect(sigc::mem_fun(*this, &AddAppWindow::on_save_button_clicked));
@@ -107,13 +114,15 @@ void AddAppWindow::create_layout()
   add_app_grid.set_halign(Gtk::Align::FILL);
 
   hbox_buttons.set_halign(Gtk::Align::END);
-  hbox_buttons.append(save_button);
+  save_button.add_css_class("suggested-action");
   hbox_buttons.append(cancel_button);
+  hbox_buttons.append(save_button);
 
   vbox.append(add_app_grid);
   vbox.append(error_label);
   vbox.append(hbox_buttons);
   set_child(vbox);
+  set_default_widget(save_button);
 }
 
 /**

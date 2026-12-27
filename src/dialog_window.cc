@@ -35,8 +35,8 @@ DialogWindow::DialogWindow(Gtk::Window& parent, DialogType type, const Glib::ust
       hbox_icon_and_text(Gtk::Orientation::HORIZONTAL, 12),
       hbox_buttons(Gtk::Orientation::HORIZONTAL, 8),
       ok_button("OK"),
-      yes_button("Yes"),
-      no_button("No"),
+      yes_button("Continue"),
+      no_button("Cancel"),
       type_(type)
 {
   set_transient_for(parent);
@@ -76,6 +76,8 @@ DialogWindow::DialogWindow(Gtk::Window& parent, DialogType type, const Glib::ust
   update_title_and_icon_and_button_();
 
   set_child(vbox);
+  if (type_ != DialogType::QUESTION)
+    set_default_widget(ok_button);
 
   // Signals
   ok_button.signal_clicked().connect(sigc::mem_fun(*this, &DialogWindow::on_ok_button_clicked));
@@ -94,6 +96,13 @@ DialogWindow::DialogWindow(Gtk::Window& parent, DialogType type, const Glib::ust
 
 DialogWindow::~DialogWindow()
 {
+}
+
+void DialogWindow::set_destructive_action(const Glib::ustring& label)
+{
+  set_title(label);
+  yes_button.set_label(label);
+  yes_button.add_css_class("destructive-action");
 }
 
 void DialogWindow::show_message(const Glib::ustring& message)
@@ -159,12 +168,13 @@ void DialogWindow::update_title_and_icon_and_button_()
   // Set the button(s) depending on the type
   if (show_ok_button)
   {
+    ok_button.add_css_class("suggested-action");
     hbox_buttons.append(ok_button);
   }
   else
   {
-    hbox_buttons.append(yes_button);
     hbox_buttons.append(no_button);
+    hbox_buttons.append(yes_button);
     signal_show().connect([this] { no_button.grab_focus(); });
   }
 }

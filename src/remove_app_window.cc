@@ -32,9 +32,9 @@
 RemoveAppWindow::RemoveAppWindow(Gtk::Window& parent)
     : vbox(Gtk::Orientation::VERTICAL, 12),
       hbox_buttons(Gtk::Orientation::HORIZONTAL, 8),
-      select_all_button("Select all"),
-      unselect_all_button("Deselect all"),
-      remove_selected_button("Remove selected"),
+      select_all_button("Select All"),
+      unselect_all_button("Deselect All"),
+      remove_selected_button("Remove Selected"),
       cancel_button("Cancel"),
       active_bottle_(nullptr)
 {
@@ -52,10 +52,11 @@ RemoveAppWindow::RemoveAppWindow(Gtk::Window& parent)
 
   hbox_buttons.append(select_all_button);
   hbox_buttons.append(unselect_all_button);
-  remove_selected_button.set_hexpand(true);
-  remove_selected_button.set_halign(Gtk::Align::END);
-  hbox_buttons.append(remove_selected_button);
+  cancel_button.set_hexpand(true);
+  cancel_button.set_halign(Gtk::Align::END);
+  remove_selected_button.add_css_class("destructive-action");
   hbox_buttons.append(cancel_button);
+  hbox_buttons.append(remove_selected_button);
 
   auto* hint = Gtk::make_managed<Gtk::Label>("Removing shortcuts leaves the applications installed.");
   hint->set_wrap(true);
@@ -71,14 +72,13 @@ RemoveAppWindow::RemoveAppWindow(Gtk::Window& parent)
   set_child(vbox);
 
   // Signals
-  remove_selected_button.add_css_class("destructive-action");
   remove_selected_button.set_sensitive(false);
   app_list_box.signal_selected_rows_changed().connect(
       [this]()
       {
         auto count = app_list_box.get_selected_rows().size();
         remove_selected_button.set_sensitive(count > 0);
-        remove_selected_button.set_label(count ? "Remove (" + std::to_string(count) + ")" : "Remove selected");
+        remove_selected_button.set_label(count ? "Remove (" + std::to_string(count) + ")" : "Remove Selected");
       });
   select_all_button.signal_clicked().connect(sigc::mem_fun(app_list_box, &Gtk::ListBox::select_all));
   unselect_all_button.signal_clicked().connect(sigc::mem_fun(app_list_box, &Gtk::ListBox::unselect_all));

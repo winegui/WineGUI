@@ -49,6 +49,7 @@ public:
   explicit DialogWindow(Gtk::Window& parent, DialogType type, const Glib::ustring& message = "", bool markup = false);
   virtual ~DialogWindow();
 
+  void set_destructive_action(const Glib::ustring& label);
   void show_message(const Glib::ustring& message);
   void set_message(const Glib::ustring& message, bool markup = false);
 

@@ -163,6 +163,28 @@ TEST_F(HelperTest, CreateDirNestedPath)
   EXPECT_TRUE(Helper::dir_exists(nested_dir));
 }
 
+TEST_F(HelperTest, MachineStorageCreatesMissingFoldersAndPreservesExistingMachines)
+{
+  const auto storage = test_dir + "/Wine machines/prefixes";
+  Helper::prepare_machine_storage(storage);
+  ASSERT_TRUE(fs::is_directory(storage));
+  fs::create_directory(storage + "/Preview");
+  std::ofstream(storage + "/Preview/winegui.ini") << "keep me";
+  Helper::prepare_machine_storage(storage);
+  EXPECT_EQ(Glib::file_get_contents(storage + "/Preview/winegui.ini"), "keep me");
+}
+
+TEST_F(HelperTest, MachineStorageRejectsInvalidLocationsWithoutReplacingFiles)
+{
+  const auto file = test_dir + "/regular-file";
+  std::ofstream(file) << "keep me";
+  EXPECT_THROW(Helper::prepare_machine_storage(""), std::runtime_error);
+  EXPECT_THROW(Helper::prepare_machine_storage("relative/path"), std::runtime_error);
+  EXPECT_THROW(Helper::prepare_machine_storage(file), std::runtime_error);
+  EXPECT_THROW(Helper::prepare_machine_storage(file + "/prefixes"), std::runtime_error);
+  EXPECT_EQ(Glib::file_get_contents(file), "keep me");
+}
+
 // Test encode_text function
 TEST_F(HelperTest, EncodeTextBasic)
 {

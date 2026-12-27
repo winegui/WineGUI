@@ -58,8 +58,8 @@ BottleEditWindow::BottleEditWindow(Gtk::Window& parent)
       gallium_hud_check("Gallium HUD"),
       mangohud_check("MangoHud"),
       configure_environment_variables_button("Configure Environment Variables"),
-      manage_runners_button("Manage..."),
-      wine_bin_path_button("Select folder..."),
+      manage_runners_button("Manage"),
+      wine_bin_path_button("Select Folder…"),
       save_button("Save"),
       cancel_button("Cancel"),
       delete_button("Delete Machine"),
@@ -175,6 +175,8 @@ void BottleEditWindow::create_layout()
   log_level_combobox.append("8", "All Except relay (too verbose)");
   log_level_combobox.append("9", "All (most likely too verbose)");
   log_level_combobox.set_tooltip_text("More info: https://wiki.winehq.org/Debug_Channels");
+  for (auto* entry : {&name_entry, &folder_name_entry, &wine_bin_path_entry, &virtual_desktop_resolution_entry})
+    entry->set_activates_default(true);
   name_entry.set_hexpand(true);
   folder_name_entry.set_hexpand(true);
   wine_bin_path_entry.set_hexpand(true);
@@ -254,11 +256,10 @@ void BottleEditWindow::create_layout()
 
   delete_button.set_halign(Gtk::Align::START);
   delete_button.set_hexpand(true);
-  save_button.set_halign(Gtk::Align::END);
-  cancel_button.set_halign(Gtk::Align::END);
   hbox_buttons.append(delete_button);
-  hbox_buttons.append(save_button);
+  save_button.add_css_class("suggested-action");
   hbox_buttons.append(cancel_button);
+  hbox_buttons.append(save_button);
 
   target_notice_.set_wrap(true);
   target_notice_.set_xalign(0);
@@ -268,6 +269,7 @@ void BottleEditWindow::create_layout()
   vbox.append(tabs);
   vbox.append(hbox_buttons);
   set_child(vbox);
+  set_default_widget(save_button);
 
   // Fill the wine runner combobox (with at least: System Wine & Custom path)
   refresh_wine_runner_list();
@@ -463,7 +465,7 @@ void BottleEditWindow::refresh_wine_runner_list()
     // The absolute wine binary directory doubles as unique combobox ID (it can never collide with "system"/"custom")
     wine_runner_combobox.append(runner.bin_dir, text);
   }
-  wine_runner_combobox.append("custom", "Custom path...");
+  wine_runner_combobox.append("custom", "Custom path");
   if (previous_selection.empty())
   {
     wine_runner_combobox.set_active_id("system");
@@ -542,7 +544,7 @@ void BottleEditWindow::on_cpu_core_limit_toggle()
 
 /**
  * \brief Signal handler when the Wine runner selection changed.
- * The 'Wine Binary Path' text and button widgets are only visible for the 'Custom path...' option.
+ * The 'Wine Binary Path' text and button widgets are only visible for the 'Custom path' option.
  */
 void BottleEditWindow::on_wine_runner_changed()
 {

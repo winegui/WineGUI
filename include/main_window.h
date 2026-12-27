@@ -81,6 +81,7 @@ public:
   virtual ~MainWindow();
 
   std::function<void(const string&)> launch_callback(const BottleItem& machine, const string& key);
+  static Glib::RefPtr<Gio::Menu> machine_actions_menu();
   void set_wine_bottles(std::list<BottleItem>& bottles);
   void select_row_bottle(BottleItem& bottle);
   void refresh_wine_runner_assistant();

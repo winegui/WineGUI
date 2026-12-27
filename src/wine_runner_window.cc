@@ -274,7 +274,6 @@ void WineRunnerWindow::refresh_installed_list()
 
     auto* remove_button = Gtk::make_managed<Gtk::Button>("Remove");
     remove_button->set_valign(Gtk::Align::CENTER);
-    remove_button->add_css_class("destructive-action");
     remove_button->signal_clicked().connect(sigc::bind(sigc::mem_fun(*this, &WineRunnerWindow::on_remove_clicked), runner));
 
     auto* row_hbox = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
@@ -538,19 +537,12 @@ void WineRunnerWindow::on_remove_clicked(const WineRunner::InstalledRunner& runn
     show_info_message("Another Wine runner operation is still running. Please, try again later.");
     return;
   }
-  Glib::ustring message;
-  std::vector<std::string> bottle_paths = bottle_wine_bin_paths_provider_ ? bottle_wine_bin_paths_provider_() : std::vector<std::string>();
+  Glib::ustring message = "Remove <b>" + Glib::Markup::escape_text(runner.display_name) + "</b> from this computer?";
+  const auto bottle_paths = bottle_wine_bin_paths_provider_ ? bottle_wine_bin_paths_provider_() : std::vector<std::string>();
   if (WineRunnerManager::is_runner_used_by_bottle(runner, bottle_paths))
-  {
-    message = "<b>Warning:</b> One or more Windows machines still use <b>" + Glib::Markup::escape_text(runner.display_name) +
-              "</b>!\n\nThose machines will stop working until you select another Wine runner for them (via the Edit window).\n\nAre you sure you "
-              "want to remove this Wine runner?";
-  }
-  else
-  {
-    message = "Are you sure you want to remove the Wine runner <b>" + Glib::Markup::escape_text(runner.display_name) + "</b>?";
-  }
+    message += "\n\nMachines using this runner will stop working until you select another runner in Edit Machine.";
   DialogWindow* dialog = Gtk::manage(new DialogWindow(*this, DialogWindow::DialogType::QUESTION, message, true));
+  dialog->set_destructive_action("Remove Runner");
   dialog->signal_response.connect(
       [this, runner](DialogWindow::ResponseType response)
       {

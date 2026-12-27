@@ -74,7 +74,7 @@ private:
   Gtk::Button cancel_button{"Cancel"};
   Gtk::Button back_button{"Back"};
   Gtk::Button next_button{"Next"};
-  Gtk::Button manage_runners_button{"Manage…"};
+  Gtk::Button manage_runners_button{"Manage"};
   Gtk::Label runner_notice{"This runner supports only 64-bit Windows machines."};
   Gtk::ComboBoxText windows_version_combobox;
   Gtk::ComboBoxText wine_runner_combobox;

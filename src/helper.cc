@@ -219,6 +219,20 @@ Helper& Helper::get_instance()
  *  Public methods                                                          *
  ****************************************************************************/
 
+// Keep storage validation identical when saving preferences and opening a saved location.
+void Helper::prepare_machine_storage(const string& path)
+{
+  if (!std::filesystem::path(path).is_absolute())
+    throw std::runtime_error("Enter an absolute path for the machine storage folder.");
+
+  std::error_code error;
+  std::filesystem::create_directories(path, error);
+  if (error)
+    throw std::runtime_error("Could not open or create the machine storage folder:\n" + path + "\n\n" + error.message());
+  if (access(path.c_str(), R_OK | X_OK) != 0)
+    throw std::runtime_error("WineGUI cannot read the machine storage folder:\n" + path);
+}
+
 /**
  * \brief Get the bottle directories within the given path. Depending on the input parameter also add the default Wine bottle (at: ~/.wine).
  * Bottles are sorted alphabetically.

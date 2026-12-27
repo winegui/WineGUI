@@ -24,6 +24,7 @@
 #include "helper.h"
 #include "window_keys.h"
 #include <iostream>
+#include <set>
 
 /**
  * \brief Constructor
@@ -53,12 +54,14 @@ BottleConfigureEnvVarWindow::BottleConfigureEnvVarWindow(Gtk::Window& parent)
 
   hbox_buttons.append(add_button);
   hbox_buttons.append(remove_button);
-  save_button.set_hexpand(true);
-  save_button.set_halign(Gtk::Align::END);
-  hbox_buttons.append(save_button);
+  cancel_button.set_hexpand(true);
+  cancel_button.set_halign(Gtk::Align::END);
+  save_button.add_css_class("suggested-action");
   hbox_buttons.append(cancel_button);
+  hbox_buttons.append(save_button);
   vbox.append(hbox_buttons);
   set_child(vbox);
+  set_default_widget(save_button);
 
   // Create list model
   env_var_store_ = Gio::ListStore<EnvVarModelRow>::create();
@@ -257,8 +260,6 @@ void BottleConfigureEnvVarWindow::on_save_button_clicked()
     const auto& prefix_path = edit_target_.prefix;
     // Read existing config data
     BottleConfigData bottle_config;
-    std::vector<std::pair<std::string, std::string>> env_vars;
-    env_vars.reserve(2);
     std::map<int, ApplicationData> app_list;
     std::tie(bottle_config, app_list) = BottleConfigFile::read_config_file(prefix_path);
 
@@ -268,27 +269,28 @@ void BottleConfigureEnvVarWindow::on_save_button_clicked()
       return;
     }
 
-    // Get all items from the model
+    // Only the Remove button deletes a row. Never drop incomplete edits on Save.
+    std::set<std::string> names;
+    bottle_config.env_vars.clear();
     const auto n_items = env_var_store_->get_n_items();
-    for (guint i = 0; i < n_items; i++)
+    for (guint i = 0; i < n_items; ++i)
     {
-      auto row = env_var_store_->get_item(i);
-      if (!row)
-        continue;
-
-      const std::string name = row->name;
-      const std::string value = row->value;
-      if (name.empty() || value.empty())
+      const auto row = env_var_store_->get_item(i);
+      if (row->name.find_first_not_of(" \t\r\n") == Glib::ustring::npos || row->value.empty())
       {
-        continue; // Skip empty rows
+        env_var_selection_model_->set_selected(i);
+        error_dialog_.show_message("Enter a name and a value for row " + std::to_string(i + 1) + ", or select Remove to delete it.");
+        return;
       }
-      env_vars.emplace_back(std::make_pair(name, value));
+      if (!names.insert(row->name.raw()).second)
+      {
+        env_var_selection_model_->set_selected(i);
+        error_dialog_.show_message("Row " + std::to_string(i + 1) + " repeats a variable name. Use each name only once.");
+        return;
+      }
+      bottle_config.env_vars.emplace_back(row->name, row->value);
     }
 
-    // Set (override existing) env vars
-    bottle_config.env_vars = env_vars;
-
-    // Save application to bottle config
     if (!BottleConfigFile::write_config_file(prefix_path, bottle_config, app_list))
     {
       error_dialog_.show_message("Could not save the environment variables.");
