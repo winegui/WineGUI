@@ -62,10 +62,10 @@ CreateShortcutWindow::CreateShortcutWindow(Gtk::Window& parent)
   vbox.append(close_button);
   set_child(vbox);
 
-  // Signals
   close_button.signal_clicked().connect(sigc::mem_fun(*this, &CreateShortcutWindow::on_close_button_clicked));
   preparation_finished_.connect(sigc::mem_fun(*this, &CreateShortcutWindow::on_preparation_finished));
-  // Hide window instead of destroy
+
+  // Keep the window available for the next export.
   signal_close_request().connect(
       [this]() -> bool
       {
@@ -149,17 +149,18 @@ void CreateShortcutWindow::populate_list()
     auto* menu_button = Gtk::make_managed<Gtk::Button>("To Menu");
     menu_button->set_tooltip_text("Add a shortcut to your applications menu");
     menu_button->set_valign(Gtk::Align::CENTER);
+
     auto* desktop_button = Gtk::make_managed<Gtk::Button>("To Desktop");
     desktop_button->set_tooltip_text("Add a shortcut to your desktop");
     desktop_button->set_valign(Gtk::Align::CENTER);
 
-    // Capture the app data by value for each button
     menu_button->signal_clicked().connect(
         [this, app, menu_button]()
         {
           if (on_create_clicked(app, false))
             menu_button->set_label("Added ✓");
         });
+
     desktop_button->signal_clicked().connect(
         [this, app, desktop_button]()
         {
@@ -211,17 +212,21 @@ bool CreateShortcutWindow::on_create_clicked(const ApplicationData& app, bool to
   {
     if (preparation_thread_ && preparation_thread_->joinable())
       return false;
+
+    // Keep the request until the worker finishes preparing GE-Proton.
     pending_shortcut_ = {app, to_desktop};
     preparation_cancelled_.store(false);
     {
       std::lock_guard<std::mutex> lock(preparation_mutex_);
       preparation_error_.clear();
     }
+
     preparation_dialog_.set_message("Preparing GE-Proton support", "Downloading and verifying the required components...");
     preparation_dialog_.set_cancelable(false);
     preparation_dialog_.set_pulsing();
     preparation_dialog_.set_transient_for(get_visible() ? *this : *get_transient_for());
     preparation_dialog_.present();
+
     preparation_thread_ = std::make_unique<std::thread>(
         [this]()
         {
@@ -235,6 +240,8 @@ bool CreateShortcutWindow::on_create_clicked(const ApplicationData& app, bool to
             std::lock_guard<std::mutex> lock(preparation_mutex_);
             preparation_error_ = UmuLauncherManager::user_error_message();
           }
+
+          // Resume shortcut creation on the GTK thread, which also handles any error.
           preparation_finished_.emit();
         });
     return false;
@@ -248,7 +255,6 @@ bool CreateShortcutWindow::create_shortcut(const ApplicationData& app, bool to_d
   if (active_bottle_ == nullptr)
     return false;
 
-  // Resolve the target directory
   std::string target_dir;
   if (to_desktop)
   {
@@ -273,6 +279,7 @@ bool CreateShortcutWindow::create_shortcut(const ApplicationData& app, bool to_d
     const auto exec_line =
         Helper::build_desktop_exec_line(active_bottle_->use_wine64(), active_bottle_->wine_location(), active_bottle_->wine_bin_path(), command,
                                         active_bottle_->env_vars(), active_bottle_->cpu_core_limit());
+
     if (!Helper::create_desktop_file(target_dir, basename, app_name, comment, exec_line, icon, bottle_name, to_desktop,
                                      active_bottle_->wine_location(), command, id))
     {
@@ -298,12 +305,15 @@ bool CreateShortcutWindow::create_shortcut(const ApplicationData& app, bool to_d
       std::cerr << "Could not refresh the desktop database: " << error.what() << std::endl;
     }
   }
+
+  // A direct export has no visible row where we can show the success label.
   if (!get_visible())
   {
     auto dialog = Gtk::AlertDialog::create("Shortcut created");
     dialog->set_detail(app_name + (to_desktop ? " was added to your desktop." : " was added to your applications menu."));
     dialog->show(*get_transient_for());
   }
+
   return true;
 }
 
@@ -319,6 +329,7 @@ void CreateShortcutWindow::on_preparation_finished()
     std::lock_guard<std::mutex> lock(preparation_mutex_);
     error_message = preparation_error_;
   }
+
   if (!error_message.empty())
   {
     show_creation_error(error_message);

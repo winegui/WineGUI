@@ -37,12 +37,14 @@ OverflowToolbar::OverflowToolbar() : Glib::ObjectBase("WineGuiOverflowToolbar"),
   set_layout_manager({});
   set_overflow(Gtk::Overflow::HIDDEN);
   set_valign(Gtk::Align::CENTER);
+
   more_.set_icon_name("view-more-symbolic");
   more_.set_tooltip_text("More machine actions");
   more_.set_valign(Gtk::Align::CENTER);
   popover_.set_child(menu_);
   more_.set_popover(popover_);
   more_.set_parent(*this);
+
   // Managed widgets are disposed by GTK before their C++ destructor runs.
   destroy_connection_ = signal_destroy().connect(sigc::mem_fun(*this, &OverflowToolbar::unparent_children), false);
 }
@@ -57,6 +59,7 @@ void OverflowToolbar::unparent_children()
   // Whichever runs first (GTK disposal or C++ destruction) owns cleanup.
   if (!destroy_connection_.connected())
     return;
+
   destroy_connection_.disconnect();
   while (auto child = get_first_child())
     child->unparent();
@@ -131,16 +134,20 @@ void OverflowToolbar::add_button(
   compact->set_action_name(action);
   compact->set_icon_name(icon);
   compact->set_tooltip_text(tooltip);
+
   auto full = Gtk::make_managed<LabelledButton>(label, icon, action, tooltip);
   full->set_has_frame(false);
   full->set_large(large_buttons_);
+
   Command command{full, compact, make_button(label, icon, action, tooltip), priority, separators_.size()};
   command.full->insert_before(*this, more_);
   command.compact->insert_before(*this, more_);
+
   command.menu_item->add_css_class("flat");
   command.menu_item->get_child()->set_halign(Gtk::Align::START);
   command.menu_item->signal_clicked().connect([this]() { popover_.popdown(); });
   menu_.append(*command.menu_item);
+
   // Only the fit calculation uses priority order. GTK keeps the widget and tab order.
   commands_.push_back(command);
   std::ranges::stable_sort(commands_, {}, &Command::priority);
@@ -162,6 +169,7 @@ void OverflowToolbar::measure_vfunc(Gtk::Orientation axis, int, int& minimum, in
 {
   minimum_baseline = natural_baseline = -1;
   minimum = extent(more_, axis);
+
   if (axis == Gtk::Orientation::HORIZONTAL)
   {
     const int buttons =
@@ -187,6 +195,7 @@ void OverflowToolbar::size_allocate_vfunc(int width, int height, int baseline)
   const int gap = spacing();
   const int divider_width = separators_.empty() ? 0 : gap + extent(*separators_.front(), horizontal);
   std::vector<bool> visible_groups(separators_.size() + 1);
+
   // Stacked icons keep their labels. In compact mode only the launch label is essential.
   size_t visible = 0;
   int used = 0;
@@ -194,16 +203,21 @@ void OverflowToolbar::size_allocate_vfunc(int width, int height, int baseline)
   {
     auto button = (large_buttons_ || visible == 0) ? command.full : command.compact;
     int next = used + (visible ? gap : 0) + extent(*button, horizontal);
+
     // Priority order can bring a group on screen before the groups to its left.
     if (visible && !visible_groups[command.group])
       next += divider_width;
+
+    // Reserve space for More unless this button would bring every action on screen.
     const int reserve = visible + 1 < commands_.size() ? gap + menu_width : 0;
     if (next + reserve > width)
       break;
+
     used = next;
     visible_groups[command.group] = true;
     ++visible;
   }
+
   const bool overflow = visible < commands_.size();
   if (overflow)
     used += menu_width + (visible ? gap : 0);
@@ -216,9 +230,12 @@ void OverflowToolbar::size_allocate_vfunc(int width, int height, int baseline)
     int extra = extent(*command.full, horizontal) - extent(*command.compact, horizontal);
     if (used + extra > width)
       break;
+
     used += extra;
     ++labelled;
   }
+
+  // Show each action in exactly one place, using the priority cutoffs above.
   for (size_t i = 0; i < commands_.size(); ++i)
   {
     const auto& command = commands_[i];
@@ -226,8 +243,10 @@ void OverflowToolbar::size_allocate_vfunc(int width, int height, int baseline)
     command.compact->set_child_visible(i >= labelled && i < visible);
     command.menu_item->set_visible(i >= visible);
   }
+
   more_.set_child_visible(overflow);
 
+  // Skip empty groups. A divider is needed only if an earlier group is visible.
   bool previous_group = visible_groups.front();
   for (size_t group = 1; group < visible_groups.size(); ++group)
   {
@@ -235,11 +254,13 @@ void OverflowToolbar::size_allocate_vfunc(int width, int height, int baseline)
     previous_group = previous_group || visible_groups[group];
   }
 
+  // Allocate in widget order to keep the visual order consistent with keyboard navigation.
   int x = left_aligned_ ? 0 : width - used;
   for (auto button = get_first_child(); button; button = button->get_next_sibling())
   {
     if (!button->get_child_visible())
       continue;
+
     const int size = extent(*button, horizontal);
     Gtk::Allocation allocation(x, 0, size, height);
     button->size_allocate(allocation, baseline);
