@@ -203,6 +203,26 @@ echo "INFO: Building AppImage (version ${VERSION})..."
     --desktop-file "${APPIMAGE_DESKTOP}" \
     --icon-file "${PWD}/misc/winegui.svg"
 
+# The GTK plugin forces Adwaita:light or Adwaita:dark, overriding libadwaita's
+# sidebar colours. Let WineGUI handle System, Light and Dark unless the user
+# explicitly requests a theme through the AppImage launcher.
+GTK_HOOK="${APPRUN_HOOK_DIR}/linuxdeploy-plugin-gtk.sh"
+sed -i '/^COLOR_SCHEME=/,/^APPIMAGE_GTK_THEME=/d; /^export GTK_THEME=/d' "${GTK_HOOK}"
+cat >> "${GTK_HOOK}" <<'EOF'
+if [[ -n "${APPIMAGE_GTK_THEME:-}" ]]; then
+    export GTK_THEME="$APPIMAGE_GTK_THEME"
+fi
+EOF
+
+# Check the generated hook before packaging, including the bundled schema path.
+if ! env -u GTK_THEME -u APPIMAGE_GTK_THEME APPDIR="${APPDIR}" bash -ec '
+    source "$1"
+    [[ -z "${GTK_THEME+x}" && -f "$GSETTINGS_SCHEMA_DIR/gschemas.compiled" ]]
+' bash "${GTK_HOOK}"; then
+    echo "ERROR: GTK startup hook forces a theme or cannot find the bundled schemas." >&2
+    exit 1
+fi
+
 # The GTK plugin copies nested modules after linuxdeploy sets library paths.
 # Give them a path back to usr/lib so they can load the bundled GStreamer, etc.
 module_args=()
