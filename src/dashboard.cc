@@ -104,6 +104,17 @@ namespace
   {
     auto css = Gtk::CssProvider::create();
     css->load_from_data(R"(
+ /* Keep the compact GTK menu layout without changing other popovers. */
+ menubar {padding:0;}
+ menubar > item {border-radius:0;}
+ menubar > item:hover, menubar > item:selected, menubar > item.active {
+   background:transparent;box-shadow:inset 0 -3px @accent_bg_color;
+ }
+ menubar popover.menu > contents {border-radius:5px;box-shadow:0 2px 6px alpha(black,.25);}
+ menubar popover.menu modelbutton {min-height:30px;border-radius:5px;}
+ /* GTK can select the first row when the pointer is still on the menu bar. */
+ menubar popover.menu modelbutton:selected:not(:hover):not(:focus-visible) {background-color:transparent;}
+
  /* Adwaita pads message dialogs only with client-side decorations. */
  window.dialog.message:not(.csd) > .dialog-vbox {padding-top:24px;}
  window.dialog.message:not(.csd) .dialog-action-area {margin:20px 24px 24px;border-spacing:12px;}
