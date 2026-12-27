@@ -2,4 +2,3 @@ missingIncludeSystem
 missingInclude
 checkersReport
 unusedFunction:src/helper.cc
-unusedPrivateFunction:src/helper.cc
