@@ -250,7 +250,8 @@ vector<string> Helper::get_bottles_paths(const string& dir_path, bool display_de
   while (!name.empty())
   {
     auto path = Glib::build_filename(dir_path, name);
-    if (Glib::file_test(path, Glib::FileTest::IS_DIR))
+    // Discovery runs before loading winegui.ini, which can create or migrate it.
+    if (is_wine_prefix_initialized(path))
     {
       list.emplace_back(path);
     }
@@ -262,7 +263,7 @@ vector<string> Helper::get_bottles_paths(const string& dir_path, bool display_de
             { return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](char x, char y) { return toupper(x) < toupper(y); }); });
 
   // Add default wine bottle to the end, if enabled by settings and if directory is present
-  if (display_default_wine_machine && dir_exists(DefaultBottleWineDir))
+  if (display_default_wine_machine && is_wine_prefix_initialized(DefaultBottleWineDir))
   {
     list.emplace_back(DefaultBottleWineDir);
   }
@@ -1068,30 +1069,37 @@ void Helper::create_wine_bottle(
   }
 }
 
-/**
- * \brief Remove existing Wine bottle using prefix
- * \param[in] prefix_path - The wine bottle path which will be removed
- * \throws runtime_error when we could not remove the Wine bottle
- */
-void Helper::remove_wine_bottle(const string& prefix_path)
+// The confirmation can outlive the selected row. Bind deletion to both the
+// saved UUID and the original directory entry, even if a copy retains that UUID.
+std::function<void()> Helper::prepare_machine_removal(const MachineIdentity& target)
 {
   namespace fs = std::filesystem;
-  const fs::path path(prefix_path);
-  if (!path.has_filename() || path.filename() == "." || path.filename() == ".." || prefix_path.contains('\0'))
-    throw std::runtime_error("Invalid machine folder: " + prefix_path);
+  const fs::path path(target.prefix);
+  if (!path.is_absolute() || !path.has_filename() || path.filename() == "." || path.filename() == ".." || target.prefix.contains('\0'))
+    throw std::runtime_error("Invalid machine folder: " + target.prefix);
 
-  // Pass the literal folder name to the filesystem. Wine drive mappings are
-  // symlinks and must be removed without traversing their targets.
-  std::error_code error;
-  const auto status = fs::symlink_status(path, error);
-  if (error || (!fs::is_directory(status) && !fs::is_symlink(status)))
-    throw std::runtime_error("Cannot access the machine folder: " + prefix_path);
+  auto verify = [target]
+  {
+    struct stat entry{};
+    if (lstat(target.prefix.c_str(), &entry) != 0 || (!S_ISDIR(entry.st_mode) && !S_ISLNK(entry.st_mode)) ||
+        !is_wine_prefix_initialized(target.prefix) || !BottleConfigFile::matches_machine(target))
+      throw std::runtime_error("WineGUI could not verify this machine. Refresh the list and check the machine folder before deleting it.");
+    return std::pair{entry.st_dev, entry.st_ino};
+  };
+  const auto original = verify();
+  return [path, original, verify]
+  {
+    if (verify() != original)
+      throw std::runtime_error("The machine folder was replaced. Nothing was deleted.");
 
-  const auto removed = fs::remove_all(path, error);
-  if (error)
-    throw std::runtime_error("Could not remove " + prefix_path + ": " + error.message());
-  if (removed == 0)
-    throw std::runtime_error("Machine folder no longer exists: " + prefix_path);
+    // Remove drive mappings as links, never their targets.
+    std::error_code error;
+    const auto removed = fs::remove_all(path, error);
+    if (error)
+      throw std::runtime_error("Could not remove " + path.string() + ": " + error.message());
+    if (removed == 0)
+      throw std::runtime_error("Machine folder no longer exists: " + path.string());
+  };
 }
 
 /**

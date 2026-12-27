@@ -437,3 +437,39 @@ TEST_F(BottleConfigMigrationTest, CheckingAnEditTargetCannotCreateOrRepairAMissi
   EXPECT_FALSE(BottleConfigFile::matches_machine(target));
   EXPECT_EQ(Glib::file_get_contents(config_file_path), "[General\n");
 }
+
+TEST_F(BottleConfigMigrationTest, EnvironmentValuesRoundTripWithoutInterpretingWindowsEscapes)
+{
+  auto config = BottleConfigFile::get_default_config(test_dir);
+  config.env_vars = {{"GAME", R"(C:\Games\Example)"}, {"ESCAPES", R"(C:\temp\new\save)"}, {"UNC", R"(\\server\share\)"}, {"SPACES", "  keep  "}};
+  for (int pass = 0; pass < 2; ++pass)
+  {
+    ASSERT_TRUE(BottleConfigFile::write_config_file(test_dir, config, {}));
+    const auto [loaded, apps] = BottleConfigFile::read_config_file(test_dir);
+    ASSERT_TRUE(loaded.load_error.empty()) << loaded.load_error;
+    EXPECT_EQ(loaded.env_vars, config.env_vars);
+    EXPECT_EQ(loaded.library.machine_id, config.library.machine_id);
+  }
+}
+
+TEST_F(BottleConfigMigrationTest, RecoverLegacyUnescapedWindowsPathWithoutLosingShortcuts)
+{
+  std::ofstream(config_file_path) << "[General]\nConfigVersion=4\nName=Game\nMachineId=bf7d1d0e-3229-420e-b820-c6161bcc378c\n"
+                                 << "[Wine]\nBinaryPath=\n[Logging]\nEnabled=false\nDebugLevel=1\n"
+                                 << "[EnvironmentVariables]\nGAME=C:\\Games\\Example\n"
+                                 << "[Application.0]\nName=Play\nCommand=play.exe\nId=one\n"
+                                 << "[Favourites]\nApplications=custom:one;\n[Extra]\nOther=preserved\n";
+  for (int pass = 0; pass < 2; ++pass)
+  {
+    const auto [config, apps] = BottleConfigFile::read_config_file(test_dir);
+    ASSERT_TRUE(config.load_error.empty()) << config.load_error;
+    ASSERT_EQ(config.env_vars.size(), 1u);
+    EXPECT_EQ(config.env_vars.front().second, R"(C:\Games\Example)");
+    EXPECT_EQ(apps.at(0).id, "one");
+    EXPECT_TRUE(config.library.favourites.contains("custom:one"));
+  }
+  auto file = Glib::KeyFile::create();
+  ASSERT_TRUE(file->load_from_file(config_file_path));
+  EXPECT_EQ(file->get_string("EnvironmentVariables", "GAME"), R"(C:\Games\Example)");
+  EXPECT_EQ(file->get_string("Extra", "Other"), "preserved");
+}

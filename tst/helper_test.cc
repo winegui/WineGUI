@@ -1962,6 +1962,70 @@ TEST_F(HelperTest, NonExecutableSelectedServerPreventsAllLaunchPaths)
   EXPECT_FALSE(fs::exists(test_dir + "/trace"));
 }
 
+static MachineIdentity create_test_machine(const fs::path& path)
+{
+  fs::create_directories(path / "drive_c/windows");
+  std::ofstream(path / "system.reg") << "WINE REGISTRY Version 2\n#arch=win64\n";
+  std::ofstream(path / "user.reg") << "WINE REGISTRY Version 2\n#arch=win64\n";
+  auto [config, apps] = BottleConfigFile::read_config_file(path.string());
+  return {config.library.machine_id, path.string()};
+}
+
+TEST_F(HelperTest, DiscoverOnlyWinePrefixesBeforeReadingMachineConfiguration)
+{
+  const auto storage = fs::path(test_dir) / "storage";
+  const auto real = create_test_machine(storage / "Real");
+  fs::remove(storage / "Real/winegui.ini");
+  const auto broken = create_test_machine(storage / "Broken");
+  std::ofstream(storage / "Broken/winegui.ini") << "[invalid";
+  fs::create_directory(storage / "Documents");
+  fs::create_directory(storage / "OldFolder");
+  std::ofstream(storage / "OldFolder/winegui.ini") << "[General]\nName=Not a prefix\n";
+  fs::create_directories(storage / "Partial/drive_c/windows");
+  std::ofstream(storage / "Partial/system.reg") << "incomplete";
+  fs::create_directory_symlink(storage / "Documents", storage / "Link");
+  EXPECT_EQ(Helper::get_bottles_paths(storage.string(), false), (std::vector<std::string>{broken.prefix, real.prefix}));
+  EXPECT_FALSE(fs::exists(storage / "Documents/winegui.ini"));
+  EXPECT_FALSE(fs::exists(storage / "Real/winegui.ini"));
+  EXPECT_EQ(Glib::file_get_contents(broken.prefix + "/winegui.ini"), "[invalid");
+}
+
+TEST_F(HelperTest, RemovalRequiresAValidIdentityAndAnInitializedPrefix)
+{
+  const auto target = create_test_machine(test_dir + "/Machine");
+  const auto ini = target.prefix + "/winegui.ini";
+  EXPECT_THROW(Helper::prepare_machine_removal({"", target.prefix}), std::runtime_error);
+  EXPECT_THROW(Helper::prepare_machine_removal({BottleConfigFile::new_id(), target.prefix}), std::runtime_error);
+  auto remove = Helper::prepare_machine_removal(target);
+  fs::remove(target.prefix + "/system.reg");
+  EXPECT_THROW(remove(), std::runtime_error);
+  EXPECT_THROW(Helper::prepare_machine_removal(target), std::runtime_error);
+  EXPECT_TRUE(fs::exists(ini));
+}
+
+TEST_F(HelperTest, ConfirmationRejectsReplacedFoldersEvenWithACopiedMachineId)
+{
+  const auto target = create_test_machine(test_dir + "/Machine");
+  auto remove = Helper::prepare_machine_removal(target);
+  fs::rename(target.prefix, test_dir + "/Original");
+  fs::copy(test_dir + "/Original", target.prefix, fs::copy_options::recursive);
+  EXPECT_THROW(remove(), std::runtime_error);
+  EXPECT_TRUE(fs::exists(target.prefix + "/winegui.ini"));
+  EXPECT_TRUE(fs::exists(test_dir + "/Original/winegui.ini"));
+}
+
+TEST_F(HelperTest, ConfirmationRejectsChangedOrUnreadableConfiguration)
+{
+  const auto target = create_test_machine(test_dir + "/Machine");
+  auto remove = Helper::prepare_machine_removal(target);
+  ASSERT_TRUE(BottleConfigFile::write_config_file(target.prefix, BottleConfigFile::get_default_config(target.prefix), {}));
+  EXPECT_THROW(remove(), std::runtime_error);
+  std::ofstream(target.prefix + "/winegui.ini") << "[invalid";
+  EXPECT_THROW(remove(), std::runtime_error);
+  EXPECT_THROW(Helper::prepare_machine_removal(target), std::runtime_error);
+  EXPECT_EQ(Glib::file_get_contents(target.prefix + "/winegui.ini"), "[invalid");
+}
+
 TEST_F(HelperTest, RemoveMachineUsesLiteralFolderNameAndPreservesDriveTargets)
 {
   const auto sibling = fs::path(test_dir) / "Budget 026";
@@ -1970,13 +2034,13 @@ TEST_F(HelperTest, RemoveMachineUsesLiteralFolderNameAndPreservesDriveTargets)
   std::ofstream(sibling / "keep.txt") << "untouched";
   fs::create_directories(selected / "dosdevices");
   fs::create_directory_symlink(sibling, selected / "dosdevices" / "z:");
-  Helper::remove_wine_bottle(selected.string());
+  Helper::prepare_machine_removal(create_test_machine(selected))();
   EXPECT_FALSE(fs::exists(selected));
   EXPECT_EQ(Glib::file_get_contents((sibling / "keep.txt").string()), "untouched");
 
   const auto quoted = fs::path(test_dir) / "Bill's \"work\" folder";
   fs::create_directory(quoted);
-  Helper::remove_wine_bottle(quoted.string());
+  Helper::prepare_machine_removal(create_test_machine(quoted))();
   EXPECT_FALSE(fs::exists(quoted));
 }
 
@@ -1984,8 +2048,8 @@ TEST_F(HelperTest, RemoveMachineRejectsUnsafePathsAndLeavesFilesAlone)
 {
   const auto marker = test_dir + "/keep.txt";
   std::ofstream(marker) << "untouched";
-  EXPECT_THROW(Helper::remove_wine_bottle(test_dir + "/missing"), std::runtime_error);
-  EXPECT_THROW(Helper::remove_wine_bottle(test_dir + "/."), std::runtime_error);
-  EXPECT_THROW(Helper::remove_wine_bottle(marker), std::runtime_error);
+  EXPECT_THROW(Helper::prepare_machine_removal({BottleConfigFile::new_id(), test_dir + "/missing"}), std::runtime_error);
+  EXPECT_THROW(Helper::prepare_machine_removal({BottleConfigFile::new_id(), test_dir + "/."}), std::runtime_error);
+  EXPECT_THROW(Helper::prepare_machine_removal({BottleConfigFile::new_id(), marker}), std::runtime_error);
   EXPECT_EQ(Glib::file_get_contents(marker), "untouched");
 }

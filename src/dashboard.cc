@@ -341,7 +341,8 @@ void MainWindow::set_machine_actions_enabled(bool sensitive)
   const bool configured = sensitive && b && b->config_error.empty();
   const bool ready = configured && !b->broken();
   applications.set_sensitive(configured);
-  for (auto name : {"remove_bottle", "open_c_drive", "open_log_file"})
+  std::dynamic_pointer_cast<Gio::SimpleAction>(lookup_action("remove_bottle"))->set_enabled(configured && !b->library.machine_id.empty());
+  for (auto name : {"open_c_drive", "open_log_file"})
     std::dynamic_pointer_cast<Gio::SimpleAction>(lookup_action(name))->set_enabled(sensitive);
   for (auto name : {"run", "export_shortcut", "edit_bottle", "clone_bottle", "kill_processes"})
     std::dynamic_pointer_cast<Gio::SimpleAction>(lookup_action(name))->set_enabled(configured);

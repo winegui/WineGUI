@@ -164,7 +164,7 @@ bool BottleConfigFile::write_config_file(const std::string& prefix_path,
     // Iterate over the key/value environment variable pairs (if present)
     for (const auto& [key, value] : bottle_config.env_vars)
     {
-      keyfile->set_value("EnvironmentVariables", key, value);
+      keyfile->set_string("EnvironmentVariables", key, value);
     }
     std::set<std::string> ids;
     // Save custom application list (if present)
@@ -235,7 +235,7 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
       const int config_version = detect_config_version(keyfile);
       if (config_version < CONFIG_VERSION_LEGACY || config_version > CONFIG_VERSION_CURRENT)
         throw std::runtime_error("Unsupported configuration version " + std::to_string(config_version) + ".");
-      const bool needs_save = migrate_config(keyfile, config_version);
+      bool needs_save = migrate_config(keyfile, config_version);
       const auto description = [&](const Glib::ustring& group)
       { return keyfile->has_key(group, "Description") ? keyfile->get_string(group, "Description") : Glib::ustring{}; };
 
@@ -259,9 +259,23 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
       if (keyfile->has_group("EnvironmentVariables"))
       {
         auto keys = keyfile->get_keys("EnvironmentVariables");
-        for (Glib::ustring key : keys)
+        for (const auto& key : keys)
         {
-          bottle_config.env_vars.emplace_back(std::pair<std::string, std::string>(key, keyfile->get_string("EnvironmentVariables", key)));
+          try
+          {
+            bottle_config.env_vars.emplace_back(key, keyfile->get_string("EnvironmentVariables", key));
+          }
+          catch (const Glib::KeyFileError& error)
+          {
+            // Previous versions wrote raw Windows paths. Recover invalid escape
+            // sequences literally and rewrite them using the normal string codec.
+            if (error.code() != Glib::KeyFileError::Code::INVALID_VALUE)
+              throw;
+            const auto value = keyfile->get_value("EnvironmentVariables", key);
+            keyfile->set_string("EnvironmentVariables", key, value);
+            bottle_config.env_vars.emplace_back(key, value);
+            needs_save = true;
+          }
         }
       }
 

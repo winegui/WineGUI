@@ -214,7 +214,7 @@ void BottleManager::on_winetricks_ready()
   cleanup_install_update_winetricks_thread();
   for (const auto& prefix : deferred_winetricks_shortcuts_)
   {
-    if (!Helper::dir_exists(prefix))
+    if (!Helper::is_wine_prefix_initialized(prefix))
       continue;
     const auto [config, apps] = BottleConfigFile::read_config_file(prefix);
     if (!Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix, true).empty())
@@ -834,6 +834,7 @@ void BottleManager::delete_bottle(Gtk::Window* parent)
   {
     try
     {
+      const auto remove_machine = Helper::prepare_machine_removal(active_bottle_->identity());
       string prefix_path = active_bottle_->wine_location();
       Glib::ustring windows = BottleTypes::to_string(active_bottle_->windows());
       const auto confirm_message = "Delete <b>" + Glib::Markup::escape_text(active_bottle_->name()) + "</b> (" + windows +
@@ -842,16 +843,14 @@ void BottleManager::delete_bottle(Gtk::Window* parent)
       auto dialog = main_window_.show_question_dialog(parent, confirm_message, true);
       dialog->set_destructive_action("Delete Machine");
       dialog->signal_response.connect(
-          [this, target = active_bottle_->identity()](DialogWindow::ResponseType result)
+          [this, remove_machine](DialogWindow::ResponseType result)
           {
             if (result == DialogWindow::ResponseType::YES)
             {
               // The response runs after delete_bottle() has returned.
               try
               {
-                if (!target.machine_id.empty() && !BottleConfigFile::matches_machine(target))
-                  throw std::runtime_error("The machine changed while awaiting confirmation. Nothing was deleted.");
-                Helper::remove_wine_bottle(target.prefix);
+                remove_machine();
               }
               catch (const std::runtime_error& error)
               {
