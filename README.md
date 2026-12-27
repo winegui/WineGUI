@@ -19,7 +19,10 @@
 WineGUI helps you install and run Windows applications and games on Linux. Create isolated environments, switch Wine versions and install extra components with a few clicks.
 
 <p align="center">
-  <img src="misc/winegui_screenshots.gif" alt="WineGUI in action">
+  <img src="misc/winegui_screenshots.gif" alt="WineGUI tour showing the machine overview, configuration and editing, the new machine wizard and appearance preferences">
+  <br>
+  <a href="misc/screenshots/winegui_screenshot0.png">Light mode</a> &nbsp;·&nbsp;
+  <a href="misc/screenshots/winegui_screenshot6.png">Dark mode</a>
 </p>
 
 ## Download
