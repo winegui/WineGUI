@@ -64,15 +64,17 @@ The official DEB also enables the WineGUI repository on supported releases. Afte
 - **Application list** per machine (with _search feature_ and _add shortcuts_ to desktop or your menu)
 - **Favourites** travel with the machine in `winegui.ini`. Clones inherit favourites and start with their own local launch history.
 - Editing, removing and cloning Windows machines _in a breeze_
-- Configure window **installing additional software** with just a single click (like installing DirectX, DXVK, ..)
-- **One-button click** to run a program, open the `C:` drive, simulate a reboot or kill all processes
+- Install additional components such as DirectX and DXVK
+- Run a program, open the `C:` drive, simulate a reboot or stop all processes
+
+A 64-bit machine can run 32-bit applications through WoW64. If an application needs a native 32-bit Wine prefix, choose a regular Wine runner with 32-bit support. Runners marked **WoW64** and GE-Proton only create 64-bit machines.
 
 <details>
 <summary>GE-Proton requirements and compatibility</summary>
 
 WineGUI manages the GE-Proton runtime automatically. Steam is optional. For the standalone binary `.tar.gz`, install Python 3.10 or later.
 
-GE-Proton supports win64 and WoW64 bottles. For a 32-bit bottle, choose a regular Wine runner.
+GE-Proton supports 64-bit machines, including WoW64.
 
 To enable game-specific fixes, set `GAMEID` and `STORE` in the machine’s environment variables to match the [compatibility database](https://umu.openwinecomponents.org/).
 
@@ -88,11 +90,9 @@ Please, read the dedicated [contributing page](CONTRIBUTING.md).
 
 [![Pipeline](https://gitlab.melroy.org/melroy/winegui/badges/main/pipeline.svg)](https://gitlab.melroy.org/melroy/winegui/-/pipelines/latest)
 
-More information about Gtkmm4 can be found on the official [GTK documentation site](https://gtkmm.gnome.org/en/documentation.html).
-
 ### Requirements
 
-WineGUI uses C++ with [gtkmm 4](https://gtkmm.gnome.org/) and [libadwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/).
+WineGUI uses C++23 with [gtkmm 4](https://gtkmm.gnome.org/) and [libadwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/).
 
 The following build dependencies should be met first:
 
@@ -102,17 +102,17 @@ The following build dependencies should be met first:
 - ninja-build
 - libgtkmm-4.0-dev (4.10 or newer)
 - libadwaita-1-dev (1.4 or newer)
-- nlohmann-json3-dev
+- nlohmann-json3-dev (3.10 or newer, fetched automatically if unavailable)
 - pkg-config
 
 Optionally:
 
 - Ccache (optional, but very much **recommended**)
-- python3 (for Debian packaging)
+- python3 (required when `-DPACKAGE=ON` generates Debian metadata)
 - rpm (for RPM packaging)
 - clangd (v18 or higher, if clangd is used in your IDE)
 
-**Dependencies for testing:**
+For formatting and static analysis:
 
 - clang-format (v19)
 - cppcheck (v2.18 or higher)
@@ -122,62 +122,36 @@ For generating docs:
 - doxygen
 - graphviz
 
-On Debian, Ubuntu and Linux Mint, run `./scripts/deps.sh` to install build, documentation and packaging dependencies. Install the testing tools and clangd separately if needed.
+On Debian, Ubuntu and Linux Mint, run `./scripts/deps.sh` to install build, documentation and packaging dependencies. Install the static analysis and formatting tools and clangd separately if needed.
 
 ### Build
 
-Run script: `./scripts/build.sh`
+From a Git checkout, run `./scripts/build.sh` to build WineGUI with Doxygen documentation. For a release archive, use `WineGUI-Source-*.tar.gz`, which includes the project version in `version.txt`.
 
-_Or_ execute:
+To build without documentation, run
 
-```bash
-# Prepare
-cmake -GNinja -B build
-# Build WineGUI
-cmake --build ./build
+```sh
+cmake -GNinja -DDOXYGEN=OFF -B build
+cmake --build build
 ```
 
-Optionally, use the VSCode `CMake Tools` extension to start the build or build with debug targets.
+For a release build, add `-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr` to the first command. List configuration options with `cmake -LAH -N build`.
 
-#### Building from source
-
-Building from the source code archive files (eg. `tar.gz`) is just as easy, however be sure to download the **specially prepared** `WineGUI-Source-*.tar.gz` archive file (instead of the GitLab generated source archives).  
-This WineGUI source archive contains the `version.txt` meaning the tarball is aware of the project version during the build.
-
-There are various CMake options/variables flags you can set. Use `cmake -LAH` to see all options. For example (release build with `/usr` install prefix):
-
-```bash
-cmake -GNinja -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX:PATH=/usr
-```
-
-Then execute the build using: `cmake --build ./build` as shown earlier.
+After editing the source, rebuild with `cmake --build build`.
 
 ### Run
 
-Execute: `ninja -C build run`
+Run `ninja -C build run` after building WineGUI.
 
-Or execute the binary directly:
+Alternatively, launch the binary directly.
 
 ```sh
 ./build/bin/winegui
 ```
 
-### Rebuild
-
-Configuring the Ninja build system via CMake is often only needed once (`cmake -GNinja -B build`), after that just execute:
-
-```bash
-cmake --build ./build
-```
-
-Or just: `ninja` within the build directory.  
-Clean the build via: `ninja clean`.
-
-_Hint:_ Run `ninja help` for all available targets.
-
 ### Installation
 
-If you would like to install the build targets (when build from source) on your machine, you can execute:
+To install the build, run the following command with write access to the install prefix.
 
 ```bash
 cmake --install ./build
@@ -185,9 +159,9 @@ cmake --install ./build
 
 ### Debug
 
-You can use the helper script: `./scripts/build-debug.sh`
+Build with debug symbols using `./scripts/build-debug.sh`.
 
-Start debugging in [GDB (GNU Debugger)](https://cs.brown.edu/courses/cs033/docs/guides/gdb.pdf):
+Start GDB from the debug build directory.
 
 ```sh
 cd build_debug
@@ -198,51 +172,45 @@ gdb -ex=run bin/winegui
 
 WineGUI includes unit tests using the Google Test framework. Tests are located in the `tst/` directory.
 
-#### Quick Start
+Run the C++ tests from the project root with `./scripts/run-tests.sh`. CMake downloads GoogleTest on the first configuration.
 
-Run all unit tests using the helper script:
+To build and run them manually, use
 
 ```sh
-./scripts/run-tests.sh
+cmake -GNinja -DUNITTEST=ON -B build_test
+cmake --build build_test --target tests
 ```
 
-#### Manual Testing
+To rerun the built tests without rebuilding, use `ctest --test-dir build_test/tst --output-on-failure`.
 
-To build and run tests manually:
+CI also runs Python tests for Debian packaging, APT repository publication and release links.
 
-```bash
-# Build with unit tests enabled
-cmake -GNinja -DDOXYGEN:BOOL=FALSE -DUNITTEST:BOOL=TRUE -B build_test
-cmake --build ./build_test
-
-# Run all tests
-ninja -C build_test tests
-
-# Or use CTest directly
-cd build_test
-ctest --verbose --output-on-failure
+```sh
+python3 -m unittest discover -s packaging/debian/tests -v
+TMPDIR=/dev/shm python3 -m unittest discover -s ops/apt-repository/tests -v
+python3 -m unittest discover -s scripts/tests -v
 ```
 
 ### Production
 
-For production build DEB + RPM packages, you can run the script:
+To build DEB and RPM packages together, run
 
 ```sh
 ./scripts/build-prod.sh "DEB;RPM"
 ```
 
-First parameter is required and should be a semicolon separated list of packages to build. Some valid options are: `TGZ`, `DEB`, `RPM`. See `cpack --help` for more information.
+Pass a semicolon-separated list of CPack generators (`TGZ`, `DEB`, `RPM`). The script recreates `build_prod/`.
 
-Or build manually:
+To build a DEB manually, run
 
 ```sh
-cmake -GNinja -DCMAKE_INSTALL_PREFIX:PATH=/usr -DPACKAGE -DCMAKE_BUILD_TYPE=Release -DGSETTINGS_COMPILE:BOOL=FALSE -B build_prod
+cmake -GNinja -DCMAKE_INSTALL_PREFIX:PATH=/usr -DPACKAGE=ON -DCMAKE_BUILD_TYPE=Release -DGSETTINGS_COMPILE:BOOL=FALSE -B build_prod
 cmake --build ./build_prod --config Release
 cd build_prod
 cpack -C Release -G "DEB"
 ```
 
-_Hint:_ You can disable the automatic startup version check by setting the `-DCHECK_FOR_UPDATE=OFF` variable. This will write the config init file with `CheckForUpdatesStartup` set to `false` (instead of `true`). Which is used for _rolling release_ Linux distros.
+Set `-DCHECK_FOR_UPDATE=OFF` to disable startup update checks by default for new configurations.
 
 <details>
 <summary>Build an AppImage</summary>
@@ -253,42 +221,26 @@ Run `./scripts/build-appimage.sh` to download the build tools and create `build_
 
 ### Build Doxygen
 
-Or build with generated doxygen files locally:
+Generate the API documentation locally in `doc/doxygen/`.
 
 ```sh
 cmake -GNinja -DDOXYGEN=ON -B build_docs
 cmake --build ./build_docs --target Doxygen
 ```
 
-### Documentation
-
-See latest [WineGUI Doxygen webpage](https://gitlab.melroy.org/melroy/winegui/-/jobs/artifacts/main/file/doc/doxygen/index.html?job=test-build).
+View the [Doxygen documentation from the latest successful main pipeline](https://gitlab.melroy.org/melroy/winegui/-/jobs/artifacts/main/file/doc/doxygen/index.html?job=build%3Atrixie) while the artifacts are available.
 
 ### Memory check
 
-First build the (Linux) target including _debug symbols_ (see [Debug](#debug) section above). Binary should be present in the `build/bin` directory.
+Run `./scripts/build-debug.sh` first. Both Valgrind helpers use `build_debug/bin/winegui`.
 
-Next, check for memory leaks using `valgrind` by executing:
-
-```sh
-./scripts/valgrind.sh
-```
-
-Or to generate a memory usage plot in [massif format](https://valgrind.org/docs/manual/ms-manual.html), execute:
-
-```sh
-./scripts/valgrind-plot.sh
-```
+- Run `./scripts/valgrind.sh` to check for leaks.
+- Run `./scripts/valgrind-plot.sh` to profile heap usage with Massif. Inspect the resulting `build_debug/bin/massif.out.<pid>` with `ms_print`.
 
 ### Releasing
 
-Before you can make a new release, align the version number in WineGUI with the version you want to release.
-Then create a new tagged version in Gitlab with the same version name.
-
-_Note:_ Only a `release tag` on the `main` branch will trigger the publish task.
+Create a release tag in the form `vX.Y.Z` on the intended commit. The release job runs for tag pipelines in the `melroy` namespace. It does not check whether the commit is on `main`.
 
 ### CI/CD
 
-For continuous integration & delivery we use [our Dockerfile](https://gitlab.melroy.org/melroy/docker-images/-/blob/main/gtk-cmake-ninja/Dockerfile). Also hosted, build and deployed on this GitLab server.
-
-However, the same image (`gtk-cmake-ninja`) is also shared on [Dockerhub](https://hub.docker.com/r/danger89/gtk-cmake-ninja).
+CI uses distribution-specific [gtk-cmake-ninja images](https://gitlab.melroy.org/melroy/docker-images/-/blob/main/gtk-cmake-ninja/Dockerfile) from the GitLab registry.
