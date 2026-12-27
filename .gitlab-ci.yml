@@ -13,13 +13,6 @@ stages:
 .build_template: &build_definition
   stage: build
   resource_group: heavy-build
-  before_script: &adwaita_dependencies
-    - |
-      if ! pkg-config --atleast-version=1.4 libadwaita-1; then
-        apt-get update
-        # Keep the C++ bindings in sync if installing libadwaita upgrades GTK or GLib.
-        apt-get install --yes --no-install-recommends libadwaita-1-dev libgtkmm-4.0-dev libglibmm-2.68-dev
-      fi
   rules:
     - if: $CI_PROJECT_NAMESPACE == "melroy" && $CI_COMMIT_TAG
       variables:
@@ -62,7 +55,6 @@ code_style_guidelines:
 build:trixie:
   stage: build
   resource_group: heavy-build
-  before_script: *adwaita_dependencies
   script:
     - |
       if [[ "$CI_PROJECT_NAMESPACE" == "melroy" && -n "${CI_COMMIT_TAG:-}" ]]; then
@@ -105,7 +97,6 @@ build:resolute:
 build:appimage:
   stage: build
   resource_group: heavy-build
-  before_script: *adwaita_dependencies
   rules:
     - if: $CI_PROJECT_NAMESPACE == "melroy" && $CI_COMMIT_TAG
   script:
