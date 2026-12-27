@@ -19,6 +19,18 @@
   <url type="homepage">https://winegui.melroy.org</url>
   <url type="bugtracker">https://github.com/winegui/WineGUI/issues</url>
   <releases>
+    <release version="5.0.0" date="2026-12-27">
+      <description>
+        <ul>
+          <li>Explore the redesigned machine dashboard and application launcher, with light, dark and system appearance options.</li>
+          <li>Pin favourite applications and find recently launched apps on each machine. Clones keep favourites and start with their own history.</li>
+          <li>Create, edit and clone machines with clearer settings and improved validation.</li>
+          <li>Automatically upgrade existing machine configurations and keep managed shortcuts linked when applications or machines are renamed.</li>
+          <li>Protect restored machines from pending deletion requests and shortcut edits.</li>
+          <li>Fix native 32-bit machines on Ubuntu 26.04 by selecting the matching Wine loader and wineserver.</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.5.2" date="2026-11-05">
       <description>
         <ul>
