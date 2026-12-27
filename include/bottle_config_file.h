@@ -57,7 +57,9 @@ public:
   static BottleConfigFile& get_instance();
   static bool
   write_config_file(const std::string& prefix_path, const BottleConfigData& bottle_config, const std::map<int, ApplicationData>& app_list);
-  static std::tuple<BottleConfigData, std::map<int, ApplicationData>> read_config_file(const std::string& prefix_path);
+  using MachineOwners = std::map<std::string, std::string>; // UUID to prefix, scoped to one discovery pass
+  static std::tuple<BottleConfigData, std::map<int, ApplicationData>> read_config_file(const std::string& prefix_path,
+                                                                                       MachineOwners* owners = nullptr);
   static bool read_shortcuts(const MachineIdentity& target, BottleConfigData& config, std::map<int, ApplicationData>& apps);
   static bool write_shortcuts(const MachineIdentity& target, const BottleConfigData& config, const std::map<int, ApplicationData>& apps);
   static bool matches_machine(const MachineIdentity& target);
@@ -71,7 +73,7 @@ private:
   BottleConfigFile(const BottleConfigFile&) = delete;
   BottleConfigFile& operator=(const BottleConfigFile&) = delete;
 
-  static constexpr int CONFIG_VERSION_CURRENT = 4;
+  static constexpr int CONFIG_VERSION_CURRENT = 5;
   static constexpr int CONFIG_VERSION_LEGACY = 1;
 
   static int detect_config_version(Glib::RefPtr<Glib::KeyFile>& keyfile);

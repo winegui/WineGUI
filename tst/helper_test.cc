@@ -1514,9 +1514,9 @@ TEST_F(HelperTest, BuiltinShortcutDoesNotAdoptMatchingCustomId)
   BottleConfigData config;
   config.name = "Example";
   std::map<int, ApplicationData> apps{{0, {"Notepad", "Custom", "notepad", "other"}}};
-  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix, true).empty());
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix).empty());
   apps.at(0).command = "winefile";
-  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix, true).empty());
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix).empty());
   auto entry = Glib::KeyFile::create();
   ASSERT_TRUE(entry->load_from_file(dir + "/" + file));
   EXPECT_TRUE(entry->get_string("Desktop Entry", "X-WineGUI-ApplicationId").empty());
@@ -1543,7 +1543,7 @@ TEST_F(HelperTest, RenamedApplicationKeepsNewPathAfterRefresh)
   EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, source, config, apps, target).empty());
   const auto reloaded = std::get<1>(BottleConfigFile::read_config_file(target));
   EXPECT_EQ(reloaded.at(0).command, target + "/edit.exe");
-  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, target, config, reloaded, target, true).empty());
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, target, config, reloaded, target).empty());
   auto entry = Glib::KeyFile::create();
   ASSERT_TRUE(entry->load_from_file(dir + "/" + file));
   EXPECT_EQ(entry->get_string("Desktop Entry", "Exec").raw(), Helper::build_desktop_exec_line(false, target, "", target + "/edit.exe"));
@@ -1562,11 +1562,11 @@ TEST_F(HelperTest, WinetricksRepairDefersOnlyUntilTheScriptIsInstalled)
   const auto script = Helper::get_winetricks_location();
   fs::remove(script);
   std::set<std::string> pending;
-  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, {}, prefix, true, &pending).empty());
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, {}, prefix, &pending).empty());
   EXPECT_TRUE(pending.contains(prefix));
   EXPECT_NE(Glib::file_get_contents(dir + "/" + file).find("old-exec"), std::string::npos);
   write_executable(script);
-  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, {}, prefix, true).empty());
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, {}, prefix).empty());
   EXPECT_NE(Glib::file_get_contents(dir + "/" + file).find(script), std::string::npos);
   fs::remove(dir + "/" + file);
 }
@@ -1583,7 +1583,7 @@ TEST_F(HelperTest, ManagedShortcutFollowsTheEditedApplicationId)
   BottleConfigData config;
   config.name = "Office";
   std::map<int, ApplicationData> apps{{0, {"Editor", "Old", "notepad", "other-id"}}, {1, {"Files", "New", "winefile", "editor-id"}}};
-  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix, true).empty());
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix).empty());
   EXPECT_FALSE(fs::exists(dir + "/" + file));
   auto entry = Glib::KeyFile::create();
   ASSERT_TRUE(entry->load_from_file(renamed));
@@ -1610,7 +1610,7 @@ TEST_F(HelperTest, OlderManagedShortcutRequiresAnUnambiguousNameAndCommand)
   ASSERT_TRUE(entry->save_to_file(dir + "/" + file));
   auto refresh = [&]()
   {
-    EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix, true).empty());
+    EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix).empty());
     ASSERT_TRUE(entry->load_from_file(dir + "/" + file));
   };
   refresh();
@@ -1862,7 +1862,7 @@ TEST_F(HelperTest, AutomaticShortcutRepairIsIdempotentAndLeavesUnmanagedFilesAlo
   BottleConfigData config;
   config.name = "Repair Test";
   config.wine_bin_path = bin;
-  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, test_dir, config, {}, test_dir, true).empty());
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, test_dir, config, {}, test_dir).empty());
   auto keyfile = Glib::KeyFile::create();
   keyfile->load_from_file(target + "/" + filename);
   const auto args = desktop_arguments(keyfile->get_string("Desktop Entry", "Exec"));
@@ -1871,7 +1871,7 @@ TEST_F(HelperTest, AutomaticShortcutRepairIsIdempotentAndLeavesUnmanagedFilesAlo
   EXPECT_EQ(keyfile->get_string("Desktop Entry", "Comment"), "keep comment");
   EXPECT_EQ(keyfile->get_string("Desktop Entry", "Icon"), "keep-icon");
   const auto timestamp = fs::last_write_time(target + "/" + filename);
-  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, test_dir, config, {}, test_dir, true).empty());
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, test_dir, config, {}, test_dir).empty());
   EXPECT_EQ(timestamp, fs::last_write_time(target + "/" + filename));
   EXPECT_EQ(Glib::file_get_contents(unmanaged), original_unmanaged);
   fs::remove(target + "/" + filename);
@@ -2088,7 +2088,7 @@ TEST_F(HelperTest, ExportDistinguishesSanitisedNameCollisionsAndPreservesBothOnR
     for (const auto& [_, app] : apps)
       ASSERT_TRUE(Helper::create_desktop_file(dir, file, app.name, "", "initial", "", config.name, false, prefix, app.command, app.id));
   }
-  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix, true).empty());
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix).empty());
   auto entry = Glib::KeyFile::create();
   for (const auto& [index, app] : apps)
   {
@@ -2139,4 +2139,34 @@ TEST_F(HelperTest, RemoveMachineRejectsUnsafePathsAndLeavesFilesAlone)
   EXPECT_THROW(Helper::prepare_machine_removal({BottleConfigFile::new_id(), test_dir + "/."}), std::runtime_error);
   EXPECT_THROW(Helper::prepare_machine_removal({BottleConfigFile::new_id(), marker}), std::runtime_error);
   EXPECT_EQ(Glib::file_get_contents(marker), "untouched");
+}
+
+TEST_F(HelperTest, LegacyShortcutRequiresExactPrefixAndLinksByNameAndCommand)
+{
+  const auto dir = Glib::build_filename(Glib::get_user_data_dir(), "applications");
+  fs::create_directories(dir);
+  const auto file = dir + "/winegui-office-editor.desktop";
+  const auto prefix = test_dir + "/Office Files";
+  BottleConfigData config;
+  config.name = "Office";
+  std::map<int, ApplicationData> apps{{0, {"Editor", "", "notepad", "one"}}, {1, {"Editor", "", "regedit", "two"}}};
+  const std::string header = "[Desktop Entry]\nType=Application\nName=Editor\nX-WineGUI-Bottle=Office\n";
+  const std::string exec = "Exec=env WINEPREFIX=\"" + prefix + "\" wine start \"notepad\"\n";
+  for (const auto& other : {header + "Exec=env WINEPREFIX=\"" + prefix + "-backup\" wine start \"notepad\"\n",
+                            header + "Exec=wine start \"notepad\"\n", header + "X-WineGUI-Managed=false\n" + exec})
+  {
+    std::ofstream(file) << other;
+    EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix + "-moved").empty());
+    EXPECT_EQ(Glib::file_get_contents(file), other);
+  }
+  std::ofstream(file) << header << exec;
+  ASSERT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix).empty());
+  auto entry = Glib::KeyFile::create();
+  ASSERT_TRUE(entry->load_from_file(file));
+  EXPECT_EQ(entry->get_string("Desktop Entry", "X-WineGUI-BottlePath"), prefix);
+  EXPECT_EQ(entry->get_string("Desktop Entry", "X-WineGUI-ApplicationId"), "one");
+  const auto migrated = Glib::file_get_contents(file);
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix).empty());
+  EXPECT_EQ(Glib::file_get_contents(file), migrated);
+  fs::remove(file);
 }

@@ -210,7 +210,6 @@ public:
                                                   const BottleConfigData& bottle_config,
                                                   const std::map<int, ApplicationData>& app_list,
                                                   const string& new_prefix_path,
-                                                  bool managed_only = false,
                                                   std::set<string>* deferred_winetricks = nullptr);
   static string to_filename_part(const string& input);
   static void invalidate_reg_cache();

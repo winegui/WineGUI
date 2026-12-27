@@ -1,8 +1,9 @@
-#include <gtest/gtest.h>
-#include <glibmm.h>
+#include "bottle_config_file.h"
 #include <filesystem>
 #include <fstream>
-#include "bottle_config_file.h"
+#include <glibmm.h>
+#include <gtest/gtest.h>
+#include <unistd.h>
 
 namespace fs = std::filesystem;
 
@@ -86,7 +87,7 @@ TEST_F(BottleConfigMigrationTest, MigrateLegacyConfigToCurrentVersion) {
   EXPECT_FALSE(config.use_wine64);
   EXPECT_FALSE(config.logging_enabled);
   EXPECT_EQ(config.debug_log_level, 1);
-  EXPECT_EQ(config.config_version, 4);
+  EXPECT_EQ(config.config_version, 5);
   EXPECT_EQ(config.cpu_core_limit, 0);
   EXPECT_EQ(config.env_vars.size(), 2);
 
@@ -94,7 +95,7 @@ TEST_F(BottleConfigMigrationTest, MigrateLegacyConfigToCurrentVersion) {
   keyfile->load_from_file(config_file_path);
 
   EXPECT_TRUE(keyfile->has_key("General", "ConfigVersion"));
-  EXPECT_EQ(keyfile->get_integer("General", "ConfigVersion"), 4);
+  EXPECT_EQ(keyfile->get_integer("General", "ConfigVersion"), 5);
   EXPECT_TRUE(keyfile->has_key("Wine", "BinaryPath"));
   EXPECT_EQ(keyfile->get_string("Wine", "BinaryPath"), "");
   EXPECT_TRUE(keyfile->has_key("Wine", "UseWine64"));
@@ -116,17 +117,18 @@ TEST_F(BottleConfigMigrationTest, MigrateVersion2ToCurrentVersion) {
   EXPECT_FALSE(config.use_wine64);
   EXPECT_TRUE(config.logging_enabled);
   EXPECT_EQ(config.debug_log_level, 2);
-  EXPECT_EQ(config.config_version, 4);
+  EXPECT_EQ(config.config_version, 5);
   EXPECT_EQ(config.cpu_core_limit, 0);
 
   auto keyfile = Glib::KeyFile::create();
   keyfile->load_from_file(config_file_path);
-  EXPECT_EQ(keyfile->get_integer("General", "ConfigVersion"), 4);
+  EXPECT_EQ(keyfile->get_integer("General", "ConfigVersion"), 5);
   EXPECT_TRUE(keyfile->has_key("Wine", "UseWine64"));
   EXPECT_FALSE(keyfile->get_boolean("Wine", "UseWine64"));
 }
 
-TEST_F(BottleConfigMigrationTest, MigrateVersion3ToVersion4) {
+TEST_F(BottleConfigMigrationTest, MigrateVersion3ToCurrentVersion)
+{
   CreateVersion3ConfigFile();
 
   BottleConfigData config;
@@ -138,7 +140,7 @@ TEST_F(BottleConfigMigrationTest, MigrateVersion3ToVersion4) {
   EXPECT_TRUE(config.use_wine64);
   EXPECT_FALSE(config.logging_enabled);
   EXPECT_EQ(config.debug_log_level, 1);
-  EXPECT_EQ(config.config_version, 4);
+  EXPECT_EQ(config.config_version, 5);
   EXPECT_EQ(config.cpu_core_limit, 0);
 }
 
@@ -150,13 +152,13 @@ TEST_F(BottleConfigMigrationTest, CreateNewConfigFileWhenMissing) {
   std::tie(config, app_list) = BottleConfigFile::read_config_file(test_dir);
 
   EXPECT_TRUE(fs::exists(config_file_path));
-  EXPECT_EQ(config.config_version, 4);
+  EXPECT_EQ(config.config_version, 5);
 
   auto keyfile = Glib::KeyFile::create();
   keyfile->load_from_file(config_file_path);
 
   EXPECT_TRUE(keyfile->has_key("General", "ConfigVersion"));
-  EXPECT_EQ(keyfile->get_integer("General", "ConfigVersion"), 4);
+  EXPECT_EQ(keyfile->get_integer("General", "ConfigVersion"), 5);
   EXPECT_TRUE(keyfile->has_key("Wine", "BinaryPath"));
   EXPECT_TRUE(keyfile->has_key("Wine", "UseWine64"));
   EXPECT_TRUE(keyfile->has_key("Performance", "CpuCoreLimit"));
@@ -197,7 +199,7 @@ TEST_F(BottleConfigMigrationTest, DefaultConfigValues) {
   EXPECT_EQ(config.cpu_core_limit, 0);
   EXPECT_FALSE(config.logging_enabled);
   EXPECT_EQ(config.debug_log_level, 1);
-  EXPECT_EQ(config.config_version, 4);
+  EXPECT_EQ(config.config_version, 5);
   EXPECT_TRUE(config.env_vars.empty());
 }
 
@@ -220,7 +222,7 @@ TEST_F(BottleConfigMigrationTest, WriteConfigIncludesVersion) {
   auto keyfile = Glib::KeyFile::create();
   keyfile->load_from_file(config_file_path);
 
-  EXPECT_EQ(keyfile->get_integer("General", "ConfigVersion"), 4);
+  EXPECT_EQ(keyfile->get_integer("General", "ConfigVersion"), 5);
   EXPECT_EQ(keyfile->get_string("General", "Name"), "Test Write");
   EXPECT_EQ(keyfile->get_string("Wine", "BinaryPath"), "/usr/bin/wine");
   EXPECT_TRUE(keyfile->get_boolean("Wine", "UseWine64"));
@@ -355,7 +357,7 @@ TEST_F(BottleConfigMigrationTest, InvalidMachineIdAndMalformedFavouritesDoNotDis
 
 TEST_F(BottleConfigMigrationTest, DescriptionsAreOptionalAndRefreshPreservesBothShortcuts)
 {
-  const std::string original = "[General]\nConfigVersion=4\nMachineId=bf7d1d0e-3229-420e-b820-c6161bcc378c\nName=Studio\n"
+  const std::string original = "[General]\nConfigVersion=5\nMachineId=bf7d1d0e-3229-420e-b820-c6161bcc378c\nName=Studio\n"
                                "[Wine]\nBinaryPath=/my/wine\n[Logging]\nEnabled=false\nDebugLevel=1\n"
                                "[Application.0]\nName=One\nCommand=notepad\nId=one\n"
                                "[Application.1]\nName=Two\nDescription=Second\nCommand=winefile\nId=two\n"
@@ -497,4 +499,158 @@ TEST_F(BottleConfigMigrationTest, ShortcutEditorsRejectReplacedAndUnrelatedFolde
   EXPECT_FALSE(BottleConfigFile::read_shortcuts(target, loaded, apps));
   EXPECT_FALSE(BottleConfigFile::write_shortcuts(target, original, apps));
   EXPECT_FALSE(fs::exists(config_file_path));
+}
+
+TEST_F(BottleConfigMigrationTest, ReleasedV4MigratesRawEnvironmentAndIdsExactlyOnce)
+{
+  std::ofstream(config_file_path) << R"(# keep this comment
+[General]
+ConfigVersion=4
+Name=Example
+[Wine]
+BinaryPath=/opt/wine/bin
+UseWine64=true
+[Performance]
+CpuCoreLimit=3
+[Logging]
+Enabled=true
+DebugLevel=2
+[EnvironmentVariables]
+GAME=C:\temp\new\save
+NETWORK=\\server\share
+OPTIONS=one\ntwo
+[Application.2]
+Name=Game
+Command=game.exe
+[Extra]
+Keep=yes
+)";
+  auto [config, apps] = BottleConfigFile::read_config_file(test_dir);
+  ASSERT_TRUE(config.load_error.empty()) << config.load_error;
+  EXPECT_EQ(config.config_version, 5);
+  EXPECT_EQ(config.cpu_core_limit, 3);
+  EXPECT_TRUE(config.use_wine64);
+  EXPECT_EQ(config.wine_bin_path, "/opt/wine/bin");
+  ASSERT_EQ(config.env_vars.size(), 3u);
+  EXPECT_EQ(config.env_vars[0].second, R"(C:\temp\new\save)");
+  EXPECT_EQ(config.env_vars[1].second, R"(\\server\share)");
+  EXPECT_EQ(config.env_vars[2].second, R"(one\ntwo)");
+  EXPECT_TRUE(g_uuid_string_is_valid(config.library.machine_id.c_str()));
+  ASSERT_EQ(apps.size(), 1u);
+  EXPECT_TRUE(g_uuid_string_is_valid(apps.at(0).id.c_str()));
+  const auto migrated = Glib::file_get_contents(config_file_path);
+  EXPECT_TRUE(migrated.contains("# keep this comment"));
+  EXPECT_TRUE(migrated.contains("Keep=yes"));
+  EXPECT_TRUE(migrated.contains("ConfigVersion=5"));
+  auto [again, shortcuts] = BottleConfigFile::read_config_file(test_dir);
+  EXPECT_EQ(again.env_vars, config.env_vars);
+  EXPECT_EQ(again.library.machine_id, config.library.machine_id);
+  EXPECT_EQ(shortcuts.at(0).id, apps.at(0).id);
+  EXPECT_EQ(Glib::file_get_contents(config_file_path), migrated);
+}
+
+TEST_F(BottleConfigMigrationTest, DevelopmentV4KeepsEncodedValuesAndLibrary)
+{
+  std::ofstream(config_file_path) << R"([General]
+ConfigVersion=4
+Name=Example
+MachineId=bf7d1d0e-3229-420e-b820-c6161bcc378c
+[Wine]
+BinaryPath=
+[Logging]
+Enabled=false
+DebugLevel=1
+[EnvironmentVariables]
+ENCODED=C:\\temp\\new\\save
+RAW=C:\temp\new\save
+NETWORK=\\\\server\\share
+RAW_NETWORK=\\server\share
+[Application.0]
+Name=Game
+Command=game.exe
+Id=one
+[Favourites]
+Applications=custom:one;tool:regedit;
+)";
+  for (int pass = 0; pass < 2; ++pass)
+  {
+    auto [config, apps] = BottleConfigFile::read_config_file(test_dir);
+    ASSERT_EQ(config.config_version, 5);
+    ASSERT_EQ(config.env_vars.size(), 4u);
+    EXPECT_EQ(config.env_vars[0].second, R"(C:\temp\new\save)");
+    EXPECT_EQ(config.env_vars[1].second, R"(C:\temp\new\save)");
+    EXPECT_EQ(config.env_vars[2].second, R"(\\server\share)");
+    EXPECT_EQ(config.env_vars[3].second, R"(\\server\share)");
+    EXPECT_EQ(config.library.machine_id, "bf7d1d0e-3229-420e-b820-c6161bcc378c");
+    EXPECT_EQ(apps.at(0).id, "one");
+    EXPECT_EQ(config.library.favourites, (std::set<std::string>{"custom:one", "tool:regedit"}));
+  }
+}
+
+TEST_F(BottleConfigMigrationTest, DiscoverySeparatesCopiesButNotDirectoryAliases)
+{
+  auto config = BottleConfigFile::get_default_config(test_dir);
+  config.library.favourites.insert("custom:one");
+  ASSERT_TRUE(BottleConfigFile::write_config_file(test_dir, config, {{0, {"Game", "", "play", "one"}}}));
+  std::ofstream(config_file_path, std::ios::app) << "\n# extra\n[Extra]\nKeep=yes\n";
+  const auto original = Glib::file_get_contents(config_file_path);
+  const auto copy = test_dir + "/copy";
+  fs::create_directory(copy);
+  fs::copy_file(config_file_path, copy + "/winegui.ini");
+  fs::create_directory_symlink(test_dir, test_dir + "/alias");
+  BottleConfigFile::MachineOwners owners;
+  auto source = std::get<0>(BottleConfigFile::read_config_file(test_dir, &owners));
+  auto alias = std::get<0>(BottleConfigFile::read_config_file(test_dir + "/alias", &owners));
+  EXPECT_EQ(alias.library.machine_id, source.library.machine_id);
+  auto [duplicate, apps] = BottleConfigFile::read_config_file(copy, &owners);
+  ASSERT_TRUE(duplicate.load_error.empty()) << duplicate.load_error;
+  EXPECT_TRUE(g_uuid_string_is_valid(duplicate.library.machine_id.c_str()));
+  EXPECT_NE(duplicate.library.machine_id, source.library.machine_id);
+  EXPECT_EQ(duplicate.library.favourites, source.library.favourites);
+  EXPECT_EQ(apps.at(0).id, "one");
+  EXPECT_TRUE(Glib::file_get_contents(copy + "/winegui.ini").contains("# extra"));
+  EXPECT_TRUE(Glib::file_get_contents(copy + "/winegui.ini").contains("Keep=yes"));
+  owners.clear();
+  EXPECT_EQ(std::get<0>(BottleConfigFile::read_config_file(copy, &owners)).library.machine_id, duplicate.library.machine_id);
+  EXPECT_EQ(std::get<0>(BottleConfigFile::read_config_file(test_dir, &owners)).library.machine_id, source.library.machine_id);
+  EXPECT_EQ(Glib::file_get_contents(config_file_path), original);
+}
+
+TEST_F(BottleConfigMigrationTest, FailedMigrationDoesNotPublishTemporaryIdsOrVersion)
+{
+  std::ofstream(config_file_path) << "[General]\nConfigVersion=4\nName=Game\nMachineId=bf7d1d0e-3229-420e-b820-c6161bcc378c\n"
+                                     "[Wine]\nBinaryPath=\n[Logging]\nEnabled=false\nDebugLevel=1\n"
+                                     "[Application.0]\nName=First\nCommand=play\nId=one\n[Application.1]\nName=Second\nCommand=edit\n";
+  const auto original = Glib::file_get_contents(config_file_path);
+  fs::permissions(test_dir, fs::perms::owner_read | fs::perms::owner_exec);
+  auto [config, apps] = BottleConfigFile::read_config_file(test_dir);
+  fs::permissions(test_dir, fs::perms::owner_all);
+  if (config.config_version == 5 && geteuid() == 0)
+    GTEST_SKIP() << "Root bypasses directory permissions";
+  EXPECT_EQ(config.config_version, 4);
+  EXPECT_EQ(config.library.machine_id, "bf7d1d0e-3229-420e-b820-c6161bcc378c");
+  EXPECT_EQ(apps.at(0).id, "one");
+  EXPECT_TRUE(apps.at(1).id.empty());
+  EXPECT_EQ(Glib::file_get_contents(config_file_path), original);
+}
+
+TEST_F(BottleConfigMigrationTest, EarlierSortingCopyCannotClaimOriginalHistory)
+{
+  const auto source = test_dir + "/Z-original";
+  const auto copy = test_dir + "/A-copy";
+  fs::create_directory(source);
+  const auto id = std::get<0>(BottleConfigFile::read_config_file(source)).library.machine_id;
+  const auto original = Glib::file_get_contents(source + "/winegui.ini");
+  fs::copy(source, copy, fs::copy_options::recursive);
+  BottleConfigFile::MachineOwners owners;
+  const auto duplicate = std::get<0>(BottleConfigFile::read_config_file(copy, &owners));
+  ASSERT_TRUE(g_uuid_string_is_valid(duplicate.library.machine_id.c_str()));
+  EXPECT_NE(duplicate.library.machine_id, id);
+  EXPECT_EQ(std::get<0>(BottleConfigFile::read_config_file(source, &owners)).library.machine_id, id);
+  EXPECT_EQ(Glib::file_get_contents(source + "/winegui.ini"), original);
+  const auto moved = test_dir + "/Moved";
+  fs::rename(source, moved);
+  owners.clear();
+  EXPECT_EQ(std::get<0>(BottleConfigFile::read_config_file(moved, &owners)).library.machine_id, id);
+  EXPECT_TRUE(Glib::file_get_contents(moved + "/winegui.ini").contains("MachineFolder=Moved"));
 }

@@ -2546,35 +2546,28 @@ find_exported_application(const Glib::RefPtr<Glib::KeyFile>& file, const std::ma
 static std::optional<string>
 exported_command(const Glib::RefPtr<Glib::KeyFile>& keyfile, bool managed, const std::map<int, ApplicationData>& app_list)
 {
+  std::optional<string> command;
   if (managed && keyfile->has_key("Desktop Entry", "X-WineGUI-ApplicationCommand"))
   {
     gsize decoded_size = 0;
     guchar* decoded = g_base64_decode(keyfile->get_string("Desktop Entry", "X-WineGUI-ApplicationCommand").c_str(), &decoded_size);
-    string command(reinterpret_cast<const char*>(decoded), decoded_size);
+    command.emplace(reinterpret_cast<const char*>(decoded), decoded_size);
     g_free(decoded);
-    if (const auto* app = find_exported_application(keyfile, app_list, command))
+  }
+  else
+    command = get_legacy_shortcut_command(keyfile->get_string("Desktop Entry", "Exec"));
+
+  if (command)
+  {
+    if (const auto* app = find_exported_application(keyfile, app_list, *command))
     {
       command = app->command;
       keyfile->set_string("Desktop Entry", "X-WineGUI-ApplicationId", app->id);
       keyfile->set_string("Desktop Entry", "Name", app->name);
       keyfile->set_string("Desktop Entry", "Comment", app->description);
     }
-
-    return command;
   }
-  const string name = keyfile->get_string("Desktop Entry", "Name");
-  const ApplicationData* match = nullptr;
-  for (const auto& [_, app] : app_list)
-  {
-    if (app.name != name)
-      continue;
-    if (match)
-      return get_legacy_shortcut_command(keyfile->get_string("Desktop Entry", "Exec"));
-    match = &app;
-  }
-  if (match)
-    return match->command;
-  return get_legacy_shortcut_command(keyfile->get_string("Desktop Entry", "Exec"));
+  return command;
 }
 
 vector<string> Helper::refresh_managed_shortcuts(const string& old_bottle_name,
@@ -2582,7 +2575,6 @@ vector<string> Helper::refresh_managed_shortcuts(const string& old_bottle_name,
                                                  const BottleConfigData& bottle_config,
                                                  const std::map<int, ApplicationData>& app_list,
                                                  const string& new_prefix_path,
-                                                 bool managed_only,
                                                  std::set<string>* deferred_winetricks)
 {
   // Never rebuild a working desktop entry from incomplete or fallback settings.
@@ -2614,14 +2606,22 @@ vector<string> Helper::refresh_managed_shortcuts(const string& old_bottle_name,
           continue;
 
         const bool managed = keyfile->has_key("Desktop Entry", "X-WineGUI-Managed") && keyfile->get_boolean("Desktop Entry", "X-WineGUI-Managed");
-        if (managed_only && !managed)
-          continue;
-        const string marker_name =
-            keyfile->has_key("Desktop Entry", "X-WineGUI-Bottle") ? keyfile->get_string("Desktop Entry", "X-WineGUI-Bottle") : "";
-        const string marker_path =
-            keyfile->has_key("Desktop Entry", "X-WineGUI-BottlePath") ? keyfile->get_string("Desktop Entry", "X-WineGUI-BottlePath") : "";
-        if ((managed && marker_path != old_prefix_path) || (!managed && marker_name != old_bottle_name))
-          continue;
+        if (managed)
+        {
+          if (!keyfile->has_key("Desktop Entry", "X-WineGUI-BottlePath") ||
+              keyfile->get_string("Desktop Entry", "X-WineGUI-BottlePath").raw() != old_prefix_path)
+            continue;
+        }
+        else
+        {
+          // v4.0–4.4 exports only marked the display name. Require the exact
+          // leading assignment those versions wrote, including the closing quote.
+          if (keyfile->has_key("Desktop Entry", "X-WineGUI-Managed") || old_prefix_path.empty() ||
+              !keyfile->has_key("Desktop Entry", "X-WineGUI-Bottle") ||
+              keyfile->get_string("Desktop Entry", "X-WineGUI-Bottle").raw() != old_bottle_name || !keyfile->has_key("Desktop Entry", "Exec") ||
+              !keyfile->get_string("Desktop Entry", "Exec").raw().starts_with("env WINEPREFIX=\"" + old_prefix_path + "\" "))
+            continue;
+        }
 
         if (auto resolved = exported_command(keyfile, managed, app_list))
         {

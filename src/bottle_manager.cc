@@ -217,7 +217,7 @@ void BottleManager::on_winetricks_ready()
     if (!Helper::is_wine_prefix_initialized(prefix))
       continue;
     const auto [config, apps] = BottleConfigFile::read_config_file(prefix);
-    if (!Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix, true).empty())
+    if (!Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix).empty())
       main_window_.show_error_message("Could not update the Winetricks shortcut for " + config.name + ". Recreate the shortcut.");
   }
   deferred_winetricks_shortcuts_.clear();
@@ -2027,6 +2027,7 @@ std::list<BottleItem> BottleManager::create_wine_bottles(const std::vector<strin
   std::list<BottleItem> bottles;
   // Re-probe on each refresh so upgrades and replacements are picked up.
   Helper::WineVersionCache versions;
+  BottleConfigFile::MachineOwners owners;
 
   // Retrieve detailed info for each wine bottle prefix
   for (const string& prefix : bottle_dirs)
@@ -2044,8 +2045,8 @@ std::list<BottleItem> BottleManager::create_wine_bottles(const std::vector<strin
     // Retrieve bottle config data & custom app list
     BottleConfigData bottle_config;
     std::map<int, ApplicationData> bottle_app_list;
-    std::tie(bottle_config, bottle_app_list) = BottleConfigFile::read_config_file(prefix);
-    const auto shortcut_failures = Helper::refresh_managed_shortcuts(bottle_config.name, prefix, bottle_config, bottle_app_list, prefix, true,
+    std::tie(bottle_config, bottle_app_list) = BottleConfigFile::read_config_file(prefix, &owners);
+    const auto shortcut_failures = Helper::refresh_managed_shortcuts(bottle_config.name, prefix, bottle_config, bottle_app_list, prefix,
                                                                      thread_install_update_winetricks_ ? &deferred_winetricks_shortcuts_ : nullptr);
     if (!shortcut_failures.empty())
     {
