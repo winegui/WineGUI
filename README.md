@@ -97,18 +97,19 @@ WineGUI uses C++ with [gtkmm 4](https://gtkmm.gnome.org/) and [libadwaita](https
 The following build dependencies should be met first:
 
 - gcc/g++ (advised: v13 or later) or clang (advised: v18 or later)
-- cmake (advised: v3.25 or newer)
+- cmake (3.25 or newer)
+- git (when building from a Git checkout)
 - ninja-build
-- libgtkmm-4.0-dev (implicit dependency with libgtk-4-dev and other dev packages)
+- libgtkmm-4.0-dev (4.10 or newer)
 - libadwaita-1-dev (1.4 or newer)
-- libjson-glib-dev
 - nlohmann-json3-dev
 - pkg-config
 
 Optionally:
 
 - Ccache (optional, but very much **recommended**)
-- rpm
+- python3 (for Debian packaging)
+- rpm (for RPM packaging)
 - clangd (v18 or higher, if clangd is used in your IDE)
 
 **Dependencies for testing:**
@@ -121,7 +122,7 @@ For generating docs:
 - doxygen
 - graphviz
 
-**Hint:** You could execute `./scripts/deps.sh` script for Debian based systems (incl. Ubuntu and Linux Mint) in order to get all the dependencies installed automatically.
+On Debian, Ubuntu and Linux Mint, run `./scripts/deps.sh` to install build, documentation and packaging dependencies. Install the testing tools and clangd separately if needed.
 
 ### Build
 
