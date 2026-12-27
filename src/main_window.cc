@@ -1158,7 +1158,7 @@ void MainWindow::load_stored_window_settings()
     const int height = window_settings->get_int("height");
     set_default_size(width, height);
     // A docked Applications pane would raise the minimum width of a restored narrow window.
-    update_layout(width, height);
+    update_layout(width);
     if (window_settings->get_boolean("maximized"))
       maximize();
     if (window_settings->get_boolean("fullscreen"))

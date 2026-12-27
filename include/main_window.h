@@ -127,7 +127,7 @@ protected:
   Gtk::ScrolledWindow scrolled_window_bottles_listbox; /*!< Scrolled Window container, which contains the listbox of bottles */
   Gtk::ListBox bottles_listbox;                        /*!< Listbox of Wine bottles in the left panel */
   Gtk::PopoverMenu bottles_context_menu;               /*!< Right-click context menu for a bottle row */
-  ResponsiveBox root{[this](int width) { update_layout(width, get_height()); }};
+  ResponsiveBox root{[this](int width) { update_layout(width); }};
   ResponsiveBox center{[this](int width) { adapt_dashboard(width); }};
   Gtk::Box machines{Gtk::Orientation::VERTICAL};
   Gtk::Box dashboard{Gtk::Orientation::VERTICAL}, overview{Gtk::Orientation::VERTICAL, 14};
@@ -185,13 +185,12 @@ protected:
   void add_app_actions(Gtk::Box& parent, Gtk::MenuButton& opener, const Entry& item, bool is_recent, bool runnable);
   void render_apps();
   void render_recent();
-  bool short_window = false;
   Gtk::Widget& app_row(const Entry& entry, bool is_recent);
   void launch(const Entry& entry);
   void update_status();
   void refresh_snapshot();
   void collect_metrics();
-  void update_layout(int width, int height);
+  void update_layout(int width);
   void restore_applications_width(int width);
   void adapt_dashboard(int width);
   void build_dashboard();

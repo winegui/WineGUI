@@ -414,7 +414,7 @@ void MainWindow::render_recent()
   clear_box(recent);
   if (!general_config_data_.remember_recent_apps)
     return;
-  for (size_t i = 0; i < history.size() && i < (short_window ? 2u : 3u); ++i)
+  for (size_t i = 0; i < history.size() && i < 5; ++i)
   {
     const auto& key = history[i];
     if (key.starts_with("msi:") || key.starts_with("exe:"))
@@ -433,4 +433,5 @@ void MainWindow::render_recent()
   }
   if (history.empty())
     row_label(recent, "No recent launches").add_css_class("dim-label");
+  center.queue_resize();
 }

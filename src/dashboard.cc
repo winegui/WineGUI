@@ -424,15 +424,8 @@ void MainWindow::collect_metrics()
   }
 }
 
-void MainWindow::update_layout(int width, int height)
+void MainWindow::update_layout(int width)
 {
-  if (short_window != (height < 690))
-  {
-    short_window = height < 690;
-    if (selected_machine())
-      render_recent();
-  }
-
   const bool narrow = width < 980;
   if (compact == narrow)
     return;
@@ -570,4 +563,23 @@ void MainWindow::adapt_dashboard(int width)
   }
   hero.set_margin_top(margin);
   overview.set_margin_bottom(margin);
+
+  // Exclude the current list height so showing a row cannot change its own threshold.
+  if (history.size() <= 2 || !recent_section.get_visible())
+    return;
+  auto height = [width](Gtk::Widget& widget)
+  {
+    int minimum, natural, min_baseline, natural_baseline;
+    widget.measure(Gtk::Orientation::VERTICAL, width, minimum, natural, min_baseline, natural_baseline);
+    return natural;
+  };
+  int remaining = center.get_height() - height(hero) - height(overview) + height(recent);
+  int index = 0;
+  for (auto row = recent.get_first_child(); row; row = row->get_next_sibling())
+  {
+    // The launch button remains measurable even when its row is hidden.
+    remaining -= height(*row->get_first_child()) + (index > 0 ? 1 : 0);
+    row->set_visible(index < 2 || remaining >= 0);
+    ++index;
+  }
 }
