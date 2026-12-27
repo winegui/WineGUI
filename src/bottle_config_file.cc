@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <glibmm.h>
 #include <iostream>
+#include <set>
 #include <string>
 
 /// Meyers BottleConfigFile
@@ -77,6 +78,14 @@ bool BottleConfigFile::write_config_file(const std::string& prefix_path,
       keyfile->set_string(group_name, "Name", app_data.name);
       keyfile->set_string(group_name, "Description", app_data.description);
       keyfile->set_string(group_name, "Command", app_data.command);
+      if (!app_data.id.empty())
+        keyfile->set_string(group_name, "Id", app_data.id);
+      else
+      {
+        auto uuid = g_uuid_string_random();
+        keyfile->set_string(group_name, "Id", uuid);
+        g_free(uuid);
+      }
       i++;
     }
 
@@ -114,7 +123,7 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
     try
     {
       auto keyfile = Glib::KeyFile::create();
-      keyfile->load_from_file(file_path);
+      keyfile->load_from_file(file_path, Glib::KeyFile::Flags::KEEP_COMMENTS | Glib::KeyFile::Flags::KEEP_TRANSLATIONS);
 
       int config_version = detect_config_version(keyfile);
       bool needs_save = migrate_config(keyfile, config_version);
@@ -143,6 +152,8 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
       }
 
       // Retrieve applications (if present)
+      std::set<std::string> ids;
+      bool assigned_ids = false;
       auto groups = keyfile->get_groups();
       for (int i = 0; Glib::ustring group : groups)
       {
@@ -150,14 +161,44 @@ std::tuple<BottleConfigData, std::map<int, ApplicationData>> BottleConfigFile::r
         {
           app_list.insert(std::pair<int, ApplicationData>(
               i, {keyfile->get_string(group, "Name"), keyfile->get_string(group, "Description"), keyfile->get_string(group, "Command")}));
+          auto& app = app_list.at(i);
+          if (keyfile->has_key(group, "Id"))
+            app.id = keyfile->get_string(group, "Id");
+          if (app.id.empty() || !ids.insert(app.id).second)
+          {
+            auto uuid = g_uuid_string_random();
+            app.id = uuid;
+            g_free(uuid);
+            ids.insert(app.id);
+            keyfile->set_string(group, "Id", app.id);
+            assigned_ids = true;
+          }
           i++;
         }
       }
 
+      // Preserve unrelated keys and comments when only assigning shortcut IDs.
+      bool saved = true;
+      if (assigned_ids && !needs_save)
+      {
+        try
+        {
+          saved = keyfile->save_to_file(file_path);
+        }
+        catch (const Glib::Error& error)
+        {
+          saved = false;
+          std::cerr << "Could not persist shortcut IDs: " << error.what() << std::endl;
+        }
+      }
       // Save config if migration was needed
       if (needs_save)
+        saved = write_config_file(prefix_path, bottle_config, app_list);
+      // A transient ID must never become a persisted favourite or launch reference.
+      if (!saved && assigned_ids)
       {
-        write_config_file(prefix_path, bottle_config, app_list);
+        for (auto& [_, app] : app_list)
+          app.id.clear();
       }
     }
     catch (const Glib::Error& ex)

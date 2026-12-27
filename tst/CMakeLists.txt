@@ -72,9 +72,15 @@ target_link_libraries(umu_launcher_manager_test PRIVATE
 )
 add_test(NAME umu_launcher_manager_test COMMAND umu_launcher_manager_test)
 
+add_executable(overflow_toolbar_test overflow_toolbar_test.cc ${CMAKE_SOURCE_DIR}/src/overflow_toolbar.cc)
+target_include_directories(overflow_toolbar_test PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(overflow_toolbar_test PRIVATE PkgConfig::GTKMM)
+add_test(NAME overflow_toolbar_test COMMAND overflow_toolbar_test)
+set_tests_properties(overflow_toolbar_test PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "G_DEBUG=fatal-criticals")
+
 add_custom_target(tests
   COMMAND env GTEST_COLOR=1 ${CMAKE_CTEST_COMMAND} --verbose --output-on-failure
-  DEPENDS bottle_config_migration_test helper_test wine_runner_test umu_launcher_manager_test
+  DEPENDS bottle_config_migration_test helper_test wine_runner_test umu_launcher_manager_test overflow_toolbar_test
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/tst
   COMMENT "Execute all unit tests"
   VERBATIM

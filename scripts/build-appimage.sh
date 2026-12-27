@@ -4,7 +4,7 @@
 #  A single self-contained, executable file that runs on most Linux
 #  distributions without installation or root.
 #
-# The AppImage bundles the GTK stack, its gio-launch-desktop helper and a Python
+# The AppImage bundles GTK, libadwaita, the gio-launch-desktop helper and a Python
 # runtime used by WineGUI's automatically managed GE-Proton support. Wine itself
 # remains a host dependency.
 #
@@ -186,15 +186,37 @@ export VERSION="$(cat "${PWD}/${BUILD_DIR}/appimage_version")"
 # Point linuxdeploy's appimage output plugin at our pinned appimagetool.
 export APPIMAGETOOL
 
+# linuxdeploy normally excludes these libraries. Minimal desktops can lack them,
+# and the bundled HarfBuzz subset library needs the corresponding core library.
+mapfile -t extra_libraries < <(
+    ldd "${APPDIR}/usr/bin/winegui" |
+        awk '$1 ~ /^lib(harfbuzz|fribidi|com_err)\.so\./ && $3 ~ /^\// { print "--library=" $3 }'
+)
+
 echo "INFO: Building AppImage (version ${VERSION})..."
 "${LINUXDEPLOY}" \
     --appdir "${APPDIR}" \
+    "${extra_libraries[@]}" \
     --executable "${PYTHON3_EXECUTABLE}" \
     --executable "${GIO_LAUNCH_DESKTOP_EXECUTABLE}" \
     --plugin gtk \
-    --output appimage \
     --desktop-file "${APPIMAGE_DESKTOP}" \
     --icon-file "${PWD}/misc/winegui.svg"
+
+# The GTK plugin copies nested modules after linuxdeploy sets library paths.
+# Give them a path back to usr/lib so they can load the bundled GStreamer, etc.
+module_args=()
+for module_dir in "${APPDIR}"/usr/lib/gtk-4.0/*/*; do
+    if [[ -d "${module_dir}" ]]; then
+        module_args+=(--deploy-deps-only "${module_dir}")
+    fi
+done
+"${LINUXDEPLOY}" --appdir "${APPDIR}" "${module_args[@]}" --output appimage
+
+if [[ ! -s "${APPDIR}/usr/lib/libadwaita-1.so.0" ]]; then
+    echo "ERROR: linuxdeploy did not bundle libadwaita." >&2
+    exit 1
+fi
 
 # Guard against future linuxdeploy/GLib layout changes silently recreating the
 # cross-distro launch failure. The helper must be packaged, the generated AppRun

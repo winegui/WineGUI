@@ -294,7 +294,7 @@ void BottleManager::update_config_and_bottles(const Glib::ustring& select_bottle
   // Set/update main window with the latest general config data
   main_window_.set_general_config(config_data);
 
-  bool try_to_restore = (active_bottle_ != nullptr);
+  bool try_to_restore = !is_startup && active_bottle_ != nullptr;
   if (try_to_restore)
   {
     previous_active_bottle_index_ = active_bottle_->get_index();
@@ -302,9 +302,14 @@ void BottleManager::update_config_and_bottles(const Glib::ustring& select_bottle
     previous_bottles_list_size_ = bottles_.size();
   }
 
-  // Clear bottles
+  // Clear references before destroying the rows, including on a failed refresh.
   if (!bottles_.empty())
+  {
+    reset_active_bottle.emit();
+    active_bottle_ = nullptr;
     bottles_.clear();
+    main_window_.set_wine_bottles(bottles_);
+  }
 
   // Get the bottle directories
   std::vector<string> bottle_dirs;
@@ -365,9 +370,8 @@ void BottleManager::update_config_and_bottles(const Glib::ustring& select_bottle
         // Default behaviour: Bottle list is changed, let's set the first bottle in the detailed info panel.
         // begin() gives us an iterator with the first element
         auto first = bottles_.begin();
-        // Trigger select row, except during start-up (show_all will auto-select the first listbox item in GTK)
-        if (!is_startup)
-          main_window_.select_row_bottle(*first);
+        // The dashboard has other focusable controls before the list in GTK4.
+        main_window_.select_row_bottle(*first);
         // Set active bottle at the first
         active_bottle_ = &(*first);
       }
@@ -987,10 +991,7 @@ void BottleManager::delete_bottle(Gtk::Window* parent)
  */
 void BottleManager::set_active_bottle(BottleItem* bottle)
 {
-  if (bottle != nullptr)
-  {
-    active_bottle_ = bottle;
-  }
+  active_bottle_ = bottle;
 }
 
 /**
@@ -1032,6 +1033,7 @@ void BottleManager::run_executable(string program, bool is_msi_file = false)
     int debug_log_level = active_bottle_->debug_log_level();
     int cpu_core_limit = Helper::get_effective_cpu_core_limit(active_bottle_->cpu_core_limit());
     string working_directory = Glib::path_get_dirname(program);
+    auto complete = main_window_.launch_callback(*active_bottle_, (is_msi_file ? "msi:" : "exe:") + program);
     program = Helper::build_wine_launch_command(program, is_msi_file);
     auto& env_vars = active_bottle_->env_vars();
     bool preparing_geproton = !geproton_runtime_is_prepared(wine_prefix, wine_bin_path);
@@ -1040,25 +1042,19 @@ void BottleManager::run_executable(string program, bool is_msi_file = false)
 
     std::thread t(
         [wine64 = active_bottle_->use_wine64(), cpu_core_limit, wine_bin_path, wine_prefix, debug_log_level, program, working_directory, env_vars,
-         logging_stderr = std::move(is_logging_stderr_), debug_logging = std::move(is_debug_logging),
-         preparation_dispatcher = preparing_geproton ? &finished_geproton_preparation_dispatcher : nullptr,
-         error_message_mutex = std::ref(error_message_thread_mutex_), error_message = std::ref(error_message_thread_),
-         error_dispatcher = &error_message_thread_dispatcher_]
+         complete, logging_stderr = std::move(is_logging_stderr_), debug_logging = std::move(is_debug_logging),
+         preparation_dispatcher = preparing_geproton ? &finished_geproton_preparation_dispatcher : nullptr]
         {
           // An exception escaping a detached thread function terminates WineGUI, so report it instead
           try
           {
             prepare_geproton_runtime(wine_prefix, wine_bin_path, debug_log_level, env_vars, preparation_dispatcher);
             Helper::launch_program_under_wine(wine64, wine_prefix, debug_log_level, program, working_directory, env_vars, debug_logging,
-                                              logging_stderr, wine_bin_path, cpu_core_limit);
+                                              logging_stderr, wine_bin_path, cpu_core_limit, complete);
           }
           catch (const std::exception& error)
           {
-            {
-              std::lock_guard<std::mutex> lock(error_message_mutex);
-              error_message.get() = error.what();
-            }
-            error_dispatcher->emit();
+            complete(error.what());
           }
         });
     t.detach();
@@ -1069,7 +1065,7 @@ void BottleManager::run_executable(string program, bool is_msi_file = false)
  * \brief Run a program in Wine (using the active selected bottle)
  * \param[in] program Program name you want to run/start
  */
-void BottleManager::run_program(string program)
+void BottleManager::run_program(string program, string key)
 {
   if (is_bottle_not_null())
   {
@@ -1082,6 +1078,7 @@ void BottleManager::run_program(string program)
     bool preparing_geproton = !geproton_runtime_is_prepared(wine_prefix, wine_bin_path);
     if (preparing_geproton)
       main_window_.show_busy_geproton_dialog();
+    auto complete = main_window_.launch_callback(*active_bottle_, key);
     // DXVK GPU test (bundled d3d11-triangle.exe)
     if (program.ends_with("d3d11-triangle.exe"))
     {
@@ -1097,7 +1094,7 @@ void BottleManager::run_program(string program)
       env_vars.insert(env_vars.begin(), {"DXVK_HUD", "full"});
 
       std::thread t(
-          [wine64 = active_bottle_->use_wine64(), cpu_core_limit, wine_bin_path, wine_prefix, debug_log_level, program, env_vars,
+          [wine64 = active_bottle_->use_wine64(), cpu_core_limit, wine_bin_path, wine_prefix, debug_log_level, program, env_vars, complete,
            logging_stderr = std::move(is_logging_stderr_), debug_logging = std::move(is_debug_logging),
            output_logging_mutex = std::ref(output_loging_mutex_), logging_bottle_prefix = std::ref(logging_bottle_prefix_),
            output_logging = std::ref(output_logging_), write_log_dispatcher = &write_log_dispatcher_,
@@ -1125,6 +1122,8 @@ void BottleManager::run_program(string program)
                 }
                 error_dispatcher->emit();
               }
+              if (exit_code == 0)
+                complete({});
               if (debug_logging && !output.empty())
               {
                 {
@@ -1155,25 +1154,19 @@ void BottleManager::run_program(string program)
 
       std::thread t(
           [wine64 = active_bottle_->use_wine64(), cpu_core_limit, wine_bin_path, wine_prefix, debug_log_level, program, working_directory, env_vars,
-           logging_stderr = std::move(is_logging_stderr_), debug_logging = std::move(is_debug_logging),
-           preparation_dispatcher = preparing_geproton ? &finished_geproton_preparation_dispatcher : nullptr,
-           error_message_mutex = std::ref(error_message_thread_mutex_), error_message = std::ref(error_message_thread_),
-           error_dispatcher = &error_message_thread_dispatcher_]
+           complete, logging_stderr = std::move(is_logging_stderr_), debug_logging = std::move(is_debug_logging),
+           preparation_dispatcher = preparing_geproton ? &finished_geproton_preparation_dispatcher : nullptr]
           {
             // An exception escaping a detached thread function terminates WineGUI, so report it instead
             try
             {
               prepare_geproton_runtime(wine_prefix, wine_bin_path, debug_log_level, env_vars, preparation_dispatcher);
               Helper::launch_program_under_wine(wine64, wine_prefix, debug_log_level, program, working_directory, env_vars, debug_logging,
-                                                logging_stderr, wine_bin_path, cpu_core_limit);
+                                                logging_stderr, wine_bin_path, cpu_core_limit, complete);
             }
             catch (const std::exception& error)
             {
-              {
-                std::lock_guard<std::mutex> lock(error_message_mutex.get());
-                error_message.get() = error.what();
-              }
-              error_dispatcher->emit();
+              complete(error.what());
             }
           });
       t.detach();
@@ -1183,7 +1176,7 @@ void BottleManager::run_program(string program)
       // Winetricks uses UMU's bundled integration for GE-Proton and the WineGUI script for regular Wine.
       program = "winetricks --gui -q";
       std::thread t(
-          [wine64 = active_bottle_->use_wine64(), wine_prefix, wine_bin_path, winetricks_env_vars, debug_log_level, program,
+          [wine64 = active_bottle_->use_wine64(), wine_prefix, wine_bin_path, winetricks_env_vars, debug_log_level, program, complete,
            logging_stderr = std::move(is_logging_stderr_), debug_logging = std::move(is_debug_logging),
            output_logging_mutex = std::ref(output_loging_mutex_), logging_bottle_prefix = std::ref(logging_bottle_prefix_),
            output_logging = std::ref(output_logging_), write_log_dispatcher = &write_log_dispatcher_,
@@ -1197,6 +1190,7 @@ void BottleManager::run_program(string program)
               prepare_geproton_runtime(wine_prefix, wine_bin_path, debug_log_level, winetricks_env_vars, preparation_dispatcher);
               string output = Helper::run_program_under_wine(wine64, wine_prefix, debug_log_level, program, "", winetricks_env_vars, true,
                                                              logging_stderr, wine_bin_path);
+              complete({});
               if (debug_logging && !output.empty())
               {
                 {
@@ -2150,7 +2144,8 @@ string BottleManager::get_wine_version(const string& prefix_path, const string& 
   }
   catch (const std::runtime_error& error)
   {
-    main_window_.show_error_message(error.what());
+    // Display the problem on the affected machine, without blocking startup.
+    std::cerr << error.what() << std::endl;
   }
   return wine_version;
 }
@@ -2286,11 +2281,10 @@ std::list<BottleItem> BottleManager::create_wine_bottles(const std::vector<strin
     // Informational only: whether the system Wine provides a separate wine64 binary. The actual binary
     // selection is driven by the per-bottle use_wine64 opt-in (default: the unified wine binary).
     bool is_bottle_wine64_bit = bottle_config.wine_bin_path.empty() ? is_wine64_bit_ : true;
-    BottleItem* bottle = new BottleItem(name, folder_name, wine_bin_path_u, description, status, windows, bit, wine_version, is_bottle_wine64_bit,
-                                        prefix_path, c_drive_location, last_time_wine_updated, audio_driver, virtual_desktop,
-                                        bottle_config.logging_enabled, bottle_config.debug_log_level, bottle_config.use_wine64,
-                                        bottle_config.cpu_core_limit, bottle_config.env_vars, bottle_app_list);
-    bottles.emplace_back(*bottle);
+    BottleItem bottle(name, folder_name, wine_bin_path_u, description, status, windows, bit, wine_version, is_bottle_wine64_bit, prefix_path,
+                      c_drive_location, last_time_wine_updated, audio_driver, virtual_desktop, bottle_config.logging_enabled,
+                      bottle_config.debug_log_level, bottle_config.use_wine64, bottle_config.cpu_core_limit, bottle_config.env_vars, bottle_app_list);
+    bottles.emplace_back(bottle);
   }
   return bottles;
 }

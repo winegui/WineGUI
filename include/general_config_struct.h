@@ -22,6 +22,13 @@
 
 #include <string>
 
+enum class ColorScheme
+{
+  System,
+  Light,
+  Dark
+};
+
 /**
  * \struct GeneralConfigData
  * \brief Custom struct for general config data (stored in/retrieved from: ~/.config/winegui/config.ini)
@@ -32,4 +39,8 @@ struct GeneralConfigData
   bool display_default_wine_machine = false;
   bool enable_logging_stderr = false;
   bool check_for_updates_startup = false;
+  bool remember_recent_apps = true;
+  ColorScheme color_scheme = ColorScheme::System;
+  bool show_machine_header = true;
+  bool large_toolbar_buttons = true;
 };

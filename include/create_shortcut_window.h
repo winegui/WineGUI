@@ -54,6 +54,7 @@ public:
   void reset_active_bottle();
   void set_applications(const std::vector<ShortcutAppData>& applications);
   void show();
+  bool on_create_clicked(const Glib::ustring& name, const Glib::ustring& description, const std::string& command, bool to_desktop);
 
 protected:
   // Child widgets
@@ -78,7 +79,7 @@ private:
 
   // Signal handlers
   void on_close_button_clicked();
-  bool on_create_clicked(const Glib::ustring& name, const Glib::ustring& description, const std::string& command, bool to_desktop);
+  void show_creation_error(const Glib::ustring& detail);
   bool create_shortcut(const Glib::ustring& name, const Glib::ustring& description, const std::string& command, bool to_desktop);
   void on_preparation_finished();
 

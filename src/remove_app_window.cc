@@ -34,7 +34,7 @@ RemoveAppWindow::RemoveAppWindow(Gtk::Window& parent)
       header_remove_description_label("Select one or more shortcuts you want to remove,\n then press the \"Remove selected\" button."),
       select_all_button("Select all"),
       unselect_all_button("Unselect all"),
-      remove_selected_button("Removed selected"),
+      remove_selected_button("Remove selected"),
       cancel_button("Cancel"),
       active_bottle_(nullptr)
 {
@@ -52,13 +52,11 @@ RemoveAppWindow::RemoveAppWindow(Gtk::Window& parent)
   header_remove_app_label.set_margin_top(5);
   header_remove_app_label.set_margin_bottom(5);
 
-  // TODO: Use treeview with ApplicationData as model objects?
-  // So we can also use the map key as index?
   app_list_box.set_margin_top(5);
   app_list_box.set_margin_end(5);
   app_list_box.set_margin_bottom(6);
   app_list_box.set_margin_start(6);
-  app_list_box.set_can_focus(false);
+  app_list_box.set_can_focus(true);
   app_list_box.set_selection_mode(Gtk::SelectionMode::MULTIPLE);
   app_list_box.set_vexpand(true);
   app_list_box.set_hexpand(true);
@@ -78,13 +76,25 @@ RemoveAppWindow::RemoveAppWindow(Gtk::Window& parent)
 
   vbox.append(header_remove_app_label);
   vbox.append(header_remove_description_label);
-  vbox.append(app_list_box);
+  auto scroll = Gtk::make_managed<Gtk::ScrolledWindow>();
+  scroll->set_child(app_list_box);
+  scroll->set_vexpand(true);
+  vbox.append(*scroll);
   vbox.append(select_all_button);
   vbox.append(unselect_all_button);
   vbox.append(hbox_buttons);
   set_child(vbox);
 
   // Signals
+  remove_selected_button.add_css_class("destructive-action");
+  remove_selected_button.set_sensitive(false);
+  app_list_box.signal_selected_rows_changed().connect(
+      [this]()
+      {
+        auto count = app_list_box.get_selected_rows().size();
+        remove_selected_button.set_sensitive(count > 0);
+        remove_selected_button.set_label(count ? "Remove (" + std::to_string(count) + ")" : "Remove selected");
+      });
   select_all_button.signal_clicked().connect(sigc::mem_fun(app_list_box, &Gtk::ListBox::select_all));
   unselect_all_button.signal_clicked().connect(sigc::mem_fun(app_list_box, &Gtk::ListBox::unselect_all));
   cancel_button.signal_clicked().connect(sigc::mem_fun(*this, &RemoveAppWindow::on_cancel_button_clicked));
@@ -109,8 +119,9 @@ RemoveAppWindow::~RemoveAppWindow()
 /**
  * \brief Override show, which will load the app list
  */
-void RemoveAppWindow::show()
+void RemoveAppWindow::show_filtered(const Glib::ustring& query)
 {
+  displayed_ids.clear();
   // Clean-up
   auto child = app_list_box.get_first_child();
   while (child != nullptr)
@@ -129,11 +140,17 @@ void RemoveAppWindow::show()
     std::tie(bottle_config, app_list) = BottleConfigFile::read_config_file(prefix_path);
     for (const auto& [_, app_data] : app_list)
     {
+      if (Glib::ustring(app_data.name + " " + app_data.description).casefold().find(query.casefold()) == Glib::ustring::npos)
+        continue;
       std::string label_name = (!app_data.description.empty()) ? app_data.name + " - " + app_data.description : app_data.name;
       Gtk::Label* label = Gtk::manage(new Gtk::Label(label_name));
+      displayed_ids.push_back(app_data.id);
       app_list_box.append(*label);
     }
   }
+  if (displayed_ids.empty())
+    return;
+  header_remove_app_label.set_text("Remove shortcuts from " + active_bottle_->name() + "?");
   // Call parent present
   present();
   // Unselect items by default
@@ -182,7 +199,8 @@ void RemoveAppWindow::on_remove_selected_button_clicked()
     {
       for (const auto& app : selected_for_removal)
       {
-        app_list.erase(app->get_index());
+        const auto& id = displayed_ids.at(app->get_index());
+        std::erase_if(app_list, [&](const auto& pair) { return pair.second.id == id; });
       }
 
       // Save application to bottle config
@@ -219,4 +237,12 @@ void RemoveAppWindow::on_remove_selected_button_clicked()
     dialog.present();
     std::cout << "Error: No current Windows machine is set. Change won't be saved." << std::endl;
   }
+}
+
+void RemoveAppWindow::select_shortcut(const std::string& id)
+{
+  show_filtered("");
+  for (size_t i = 0; i < displayed_ids.size(); ++i)
+    if (displayed_ids[i] == id)
+      app_list_box.select_row(*app_list_box.get_row_at_index(i));
 }

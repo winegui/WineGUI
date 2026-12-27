@@ -211,6 +211,13 @@ void CreateShortcutWindow::on_close_button_clicked()
   set_visible(false);
 }
 
+void CreateShortcutWindow::show_creation_error(const Glib::ustring& detail)
+{
+  auto dialog = Gtk::AlertDialog::create("Could not create shortcut");
+  dialog->set_detail(detail);
+  dialog->show(get_visible() ? *this : *get_transient_for());
+}
+
 /**
  * \brief Create a host shortcut (.desktop file) for a single application
  * \param[in] name Application name
@@ -220,23 +227,15 @@ void CreateShortcutWindow::on_close_button_clicked()
  */
 bool CreateShortcutWindow::on_create_clicked(const Glib::ustring& name, const Glib::ustring& description, const std::string& command, bool to_desktop)
 {
-  if (active_bottle_ == nullptr)
+  if (!active_bottle_ || active_bottle_->broken())
   {
-    Gtk::MessageDialog dialog(*this, "Error occurred during creating the shortcut, because there is no active Windows machine set.", false,
-                              Gtk::MessageType::ERROR, Gtk::ButtonsType::OK);
-    dialog.set_title("Error during shortcut creation");
-    dialog.set_modal(true);
-    dialog.present();
+    show_creation_error(active_bottle_ ? active_bottle_->problem() : Glib::ustring("Select a Windows machine first."));
     return false;
   }
 
   if (Helper::is_geproton_runner(active_bottle_->wine_bin_path()) && active_bottle_->bit() == BottleTypes::Bit::win32)
   {
-    Gtk::MessageDialog dialog(*this, "GE-Proton supports only 64-bit WineGUI bottles. Select a regular Wine runner for this 32-bit bottle.", false,
-                              Gtk::MessageType::ERROR, Gtk::ButtonsType::OK);
-    dialog.set_title("Error during shortcut creation");
-    dialog.set_modal(true);
-    dialog.present();
+    show_creation_error("GE-Proton supports only 64-bit WineGUI bottles. Select a regular Wine runner for this 32-bit bottle.");
     return false;
   }
 
@@ -253,6 +252,7 @@ bool CreateShortcutWindow::on_create_clicked(const Glib::ustring& name, const Gl
     preparation_dialog_.set_message("Preparing GE-Proton support", "Downloading and verifying the required components...");
     preparation_dialog_.set_cancelable(false);
     preparation_dialog_.set_pulsing();
+    preparation_dialog_.set_transient_for(get_visible() ? *this : *get_transient_for());
     preparation_dialog_.present();
     preparation_thread_ = std::make_unique<std::thread>(
         [this]()
@@ -301,26 +301,41 @@ bool CreateShortcutWindow::create_shortcut(const Glib::ustring& name, const Glib
   // Sanitized, deterministic file name so re-creating overwrites rather than duplicates
   std::string basename = "winegui-" + Helper::to_filename_part(bottle_name) + "-" + Helper::to_filename_part(app_name) + ".desktop";
 
-  std::string exec_line =
-      Helper::build_desktop_exec_line(active_bottle_->use_wine64(), active_bottle_->wine_location(), active_bottle_->wine_bin_path(), command,
-                                      active_bottle_->env_vars(), active_bottle_->cpu_core_limit());
-
-  bool success = Helper::create_desktop_file(target_dir, basename, app_name, comment, exec_line, icon, bottle_name, to_desktop,
-                                             active_bottle_->wine_location(), command);
-
-  if (!success)
+  try
   {
-    Gtk::MessageDialog dialog(*this, "Error occurred while writing the shortcut file to disk.", false, Gtk::MessageType::ERROR, Gtk::ButtonsType::OK);
-    dialog.set_title("Error during shortcut creation");
-    dialog.set_modal(true);
-    dialog.present();
+    const auto exec_line =
+        Helper::build_desktop_exec_line(active_bottle_->use_wine64(), active_bottle_->wine_location(), active_bottle_->wine_bin_path(), command,
+                                        active_bottle_->env_vars(), active_bottle_->cpu_core_limit());
+    if (!Helper::create_desktop_file(target_dir, basename, app_name, comment, exec_line, icon, bottle_name, to_desktop,
+                                     active_bottle_->wine_location(), command))
+    {
+      show_creation_error("Could not write the shortcut file to disk.");
+      return false;
+    }
+  }
+  catch (const std::exception& error)
+  {
+    show_creation_error(error.what());
     return false;
   }
 
-  // For the applications menu, best-effort refresh the desktop database (ignore failure, not always present)
+  // Refreshing the desktop database is optional on minimal desktops.
   if (!to_desktop)
   {
-    Glib::spawn_command_line_async("update-desktop-database \"" + target_dir + "\"");
+    try
+    {
+      Glib::spawn_async("", {"update-desktop-database", target_dir}, Glib::SpawnFlags::SEARCH_PATH);
+    }
+    catch (const Glib::Error& error)
+    {
+      std::cerr << "Could not refresh the desktop database: " << error.what() << std::endl;
+    }
+  }
+  if (!get_visible())
+  {
+    auto dialog = Gtk::AlertDialog::create("Shortcut created");
+    dialog->set_detail(name + (to_desktop ? " was added to your desktop." : " was added to your applications menu."));
+    dialog->show(*get_transient_for());
   }
   return true;
 }
@@ -339,10 +354,7 @@ void CreateShortcutWindow::on_preparation_finished()
   }
   if (!error_message.empty())
   {
-    Gtk::MessageDialog dialog(*this, error_message, false, Gtk::MessageType::ERROR, Gtk::ButtonsType::OK);
-    dialog.set_title("Error during shortcut creation");
-    dialog.set_modal(true);
-    dialog.present();
+    show_creation_error(error_message);
     return;
   }
 

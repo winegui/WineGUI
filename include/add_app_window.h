@@ -19,6 +19,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #pragma once
+#include "app_list_struct.h"
 
 #include <gtkmm.h>
 
@@ -38,6 +39,7 @@ public:
   explicit AddAppWindow(Gtk::Window& parent);
   virtual ~AddAppWindow();
 
+  void open(ApplicationData app);
   void set_active_bottle(BottleItem* bottle);
   void reset_active_bottle();
 
@@ -59,6 +61,7 @@ protected:
   Gtk::Button cancel_button;            /*!< cancel button */
 
 private:
+  std::string editing_id;
   BottleItem* active_bottle_; /*!< Current active bottle */
 
   // Signal handlers

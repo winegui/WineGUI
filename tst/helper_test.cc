@@ -507,6 +507,28 @@ TEST_F(HelperTest, GetWineserverExecutableLocationDefault)
   EXPECT_EQ(Helper::get_wineserver_executable_location(""), "wineserver");
 }
 
+TEST_F(HelperTest, SystemWineRequiresWineserverOnPath)
+{
+  ScopedPath path(test_dir + "/system/bin");
+  fs::remove(test_dir + "/system/bin/wineserver");
+  if (fs::exists("/usr/bin/wine-stable"))
+  {
+    fs::remove(test_dir + "/system/bin/wine");
+    fs::create_symlink("/usr/bin/wine-stable", test_dir + "/system/bin/wine");
+  }
+  EXPECT_EQ(Helper::get_wineserver_executable_location(), "wineserver");
+  try
+  {
+    Helper::build_runner_environment(false, "");
+    FAIL() << "A private system wineserver must not bypass the PATH check";
+  }
+  catch (const std::runtime_error& error)
+  {
+    EXPECT_TRUE(std::string(error.what()).contains("wineserver"));
+    EXPECT_TRUE(std::string(error.what()).contains("PATH"));
+  }
+}
+
 TEST_F(HelperTest, GetWineserverExecutableLocationCustomPath)
 {
   std::string bin_dir = test_dir + "/runner/bin";
@@ -714,6 +736,59 @@ TEST_F(HelperTest, RunProgramUnderWineAppliesExplicitCpuLimit)
   EXPECT_EQ(output.find('-'), std::string::npos);
 }
 
+static std::string launch_and_wait(const std::string& prefix, const std::string& bin, bool logging = false)
+{
+  using namespace std::chrono_literals;
+  auto result = std::make_shared<std::optional<std::string>>();
+  const auto started = std::chrono::steady_clock::now();
+  Helper::launch_program_under_wine(false, prefix, 1, "start winecfg", "", {}, logging, logging, bin, 0,
+                                    [result](const std::string& error) { *result = error; });
+  EXPECT_LT(std::chrono::steady_clock::now() - started, 500ms);
+  while (!*result && std::chrono::steady_clock::now() - started < 5s)
+  {
+    g_main_context_iteration(nullptr, false);
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_TRUE(result->has_value());
+  return result->value_or("No launcher exit notification");
+}
+
+TEST_F(HelperTest, DetachedWineLaunchReportsImmediateFailureWithoutLogging)
+{
+  const std::string bin = test_dir + "/runner/bin";
+  make_runner(bin);
+  write_executable(bin + "/wine", "#!/bin/sh\necho 'Wine rejected the prefix' >&2\nexit 1\n");
+  EXPECT_EQ(launch_and_wait(test_dir, bin), "The Wine launcher exited with code 1.");
+  EXPECT_FALSE(fs::exists(Helper::get_log_file_path(test_dir)));
+}
+
+TEST_F(HelperTest, DetachedWineLaunchReportsImmediateFailureAndKeepsLog)
+{
+  const std::string bin = test_dir + "/runner/bin";
+  make_runner(bin);
+  write_executable(bin + "/wine", "#!/bin/sh\necho 'Wine rejected the prefix' >&2\nexit 7\n");
+  EXPECT_EQ(launch_and_wait(test_dir, bin, true), "The Wine launcher exited with code 7.");
+  EXPECT_EQ(Glib::file_get_contents(Helper::get_log_file_path(test_dir)), "Wine rejected the prefix\n");
+}
+
+TEST_F(HelperTest, LongRunningLauncherIsReapedWithoutWaitingForTheGame)
+{
+  const std::string bin = test_dir + "/runner/bin";
+  make_runner(bin);
+  write_executable(bin + "/wine", "#!/bin/sh\nexec sleep 2\n");
+
+  EXPECT_TRUE(launch_and_wait(test_dir, bin).empty());
+  EXPECT_TRUE(Glib::file_get_contents("/proc/self/task/" + std::to_string(getpid()) + "/children").empty());
+}
+
+TEST_F(HelperTest, DelayedLauncherFailureIsNotReportedAsSuccess)
+{
+  const std::string bin = test_dir + "/runner/bin";
+  make_runner(bin);
+  write_executable(bin + "/wine", "#!/bin/sh\nsleep 1.4\nexit 42\n");
+  EXPECT_EQ(launch_and_wait(test_dir, bin), "The Wine launcher exited with code 42.");
+}
+
 TEST_F(HelperTest, DetachedWineLaunchDoesNotWaitForDescendantPipes)
 {
   const std::string prefix = test_dir + "/detached-prefix";
@@ -791,6 +866,7 @@ TEST_F(HelperTest, DetectsRunningWineApplicationButIgnoresBackgroundServices)
 
   std::this_thread::sleep_for(std::chrono::milliseconds(50));
   EXPECT_FALSE(Helper::has_running_wine_application(prefix));
+  EXPECT_FALSE(Helper::running_prefixes().contains(prefix));
 
   const pid_t child_pid = fork();
   ASSERT_GE(child_pid, 0);
@@ -803,6 +879,7 @@ TEST_F(HelperTest, DetectsRunningWineApplicationButIgnoresBackgroundServices)
 
   std::this_thread::sleep_for(std::chrono::milliseconds(50));
   EXPECT_TRUE(Helper::has_running_wine_application(prefix));
+  EXPECT_TRUE(Helper::running_prefixes().contains(prefix));
   EXPECT_FALSE(Helper::has_running_wine_application(test_dir + "/inactive-prefix"));
   kill(child_pid, SIGTERM);
   ASSERT_EQ(waitpid(child_pid, nullptr, 0), child_pid);

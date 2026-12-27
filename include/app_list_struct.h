@@ -31,4 +31,5 @@ struct ApplicationData
   std::string name;
   std::string description;
   std::string command;
+  std::string id{}; // Stable across edits and Application.N renumbering
 };

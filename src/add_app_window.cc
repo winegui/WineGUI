@@ -23,6 +23,7 @@
 #include "bottle_item.h"
 #include "gtkmm/filechooser.h"
 #include "gtkmm/filechooserdialog.h"
+#include <filesystem>
 
 /**
  * \brief Constructor
@@ -97,13 +98,13 @@ void AddAppWindow::create_layout()
   description_entry.set_hexpand(true);
   command_entry.set_hexpand(true);
 
-  add_app_grid.attach(name_label, 0, 0);
-  add_app_grid.attach(name_entry, 1, 0, 2);
-  add_app_grid.attach(description_label, 0, 1);
-  add_app_grid.attach(description_entry, 1, 1, 2);
-  add_app_grid.attach(command_label, 0, 2);
-  add_app_grid.attach(command_entry, 1, 2);
-  add_app_grid.attach(select_executable_button, 2, 2);
+  add_app_grid.attach(command_label, 0, 0);
+  add_app_grid.attach(command_entry, 1, 0);
+  add_app_grid.attach(select_executable_button, 2, 0);
+  add_app_grid.attach(name_label, 0, 1);
+  add_app_grid.attach(name_entry, 1, 1, 2);
+  add_app_grid.attach(description_label, 0, 2);
+  add_app_grid.attach(description_entry, 1, 2, 2);
   add_app_grid.set_hexpand(true);
   add_app_grid.set_vexpand(true);
   add_app_grid.set_halign(Gtk::Align::FILL);
@@ -134,6 +135,20 @@ void AddAppWindow::set_active_bottle(BottleItem* bottle)
 void AddAppWindow::reset_active_bottle()
 {
   active_bottle_ = nullptr;
+}
+
+void AddAppWindow::open(ApplicationData app)
+{
+  if (!active_bottle_)
+    return;
+  editing_id = app.id;
+  set_title(editing_id.empty() ? "Add shortcut" : "Edit shortcut");
+  header_add_app_label.set_text(get_title() + " — " + active_bottle_->name());
+  name_entry.set_text(app.name);
+  description_entry.set_text(app.description);
+  command_entry.set_text(app.command);
+  present();
+  command_entry.grab_focus();
 }
 
 void AddAppWindow::set_default_values()
@@ -183,6 +198,8 @@ void AddAppWindow::on_select_file()
                  {
                    const auto file = dialog->open_finish(result);
                    command_entry.set_text(file->get_path());
+                   if (name_entry.get_text().empty())
+                     name_entry.set_text(std::filesystem::path(file->get_path()).stem().string());
                  }
                  catch (const Gtk::DialogError& err)
                  {
@@ -233,7 +250,24 @@ void AddAppWindow::on_save_button_clicked()
       new_app.name = name_entry.get_text();
       new_app.description = description_entry.get_text();
       new_app.command = command_entry.get_text();
-      app_list.insert(std::pair<int, ApplicationData>(new_index, new_app));
+      if (!editing_id.empty())
+      {
+        auto found = std::find_if(app_list.begin(), app_list.end(), [this](const auto& pair) { return pair.second.id == editing_id; });
+        if (found == app_list.end())
+        {
+          header_add_app_label.set_text("Shortcut no longer exists. Close and refresh.");
+          return;
+        }
+        new_index = found->first;
+        new_app.id = editing_id;
+      }
+      else
+      {
+        auto id = g_uuid_string_random();
+        new_app.id = id;
+        g_free(id);
+      }
+      app_list[new_index] = new_app;
 
       // Save application to bottle config
       if (!BottleConfigFile::write_config_file(prefix_path, bottle_config, app_list))

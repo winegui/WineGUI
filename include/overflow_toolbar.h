@@ -23,39 +23,31 @@
 #include <gtkmm.h>
 #include <vector>
 
-/**
- * \struct OverflowToolbarButton
- * \brief  Describes a single toolbar action, used both for the visible button and its overflow menu item
- */
-struct OverflowToolbarButton
+/** Shared icon and label layout for machine actions and the Applications menu button. */
+class ToolbarButtonContent : public Gtk::Box
 {
-  Gtk::Button* button = nullptr; /*!< The visible toolbar button (owned by the caller, parented to the toolbar) */
-  Glib::ustring label;           /*!< Human readable label, also used as the overflow menu item text */
-  Glib::ustring icon_name;       /*!< Icon name, also used as the overflow menu item icon */
-  Glib::ustring action_name;     /*!< Detailed action name (e.g. "win.edit_bottle") backing the overflow menu item */
+public:
+  ToolbarButtonContent(const Glib::ustring& label, const Glib::ustring& icon);
+  void set_large(bool large);
+
+private:
+  Gtk::Image image_;
 };
 
-/**
- * \class OverflowToolbar
- * \brief A horizontal action bar that keeps every action reachable when horizontal space is tight.
- *
- * GTK4 removed GtkToolbar and its automatic overflow behaviour. This widget re-implements it:
- * during size allocation it lays out as many buttons as fit from left to right, hides the ones
- * that don't, and exposes them through a trailing "More options" (⋯) overflow menu button.
- * Because the fit computation happens inside size_allocate_vfunc() it is flicker-free and always
- * reflects the real allocated width, unlike triggering on resize signals.
- */
+/** Machine actions in insertion order. Use the actual GTK requisitions to
+ * fit labels, then icons, then move the trailing actions into the popover. */
 class OverflowToolbar : public Gtk::Widget
 {
 public:
   OverflowToolbar();
   ~OverflowToolbar() override;
+  void set_large_buttons(bool large);
+  void set_left_aligned(bool left_aligned);
 
-  /**
-   * \brief Register the ordered list of toolbar buttons.
-   * The buttons are re-parented to this toolbar; earlier buttons get priority when space is tight.
-   */
-  void set_buttons(const std::vector<OverflowToolbarButton>& buttons);
+  static Gtk::Button* make_button(const Glib::ustring& label, const Glib::ustring& icon, const Glib::ustring& action);
+  /// Lower priority numbers keep their labels and stay on the toolbar longer.
+  void add_button(const Glib::ustring& label, const Glib::ustring& icon, const Glib::ustring& action, unsigned priority);
+  void add_separator();
 
 protected:
   Gtk::SizeRequestMode get_request_mode_vfunc() const override;
@@ -64,12 +56,27 @@ protected:
   void size_allocate_vfunc(int width, int height, int baseline) override;
 
 private:
-  std::vector<OverflowToolbarButton> buttons_; /*!< Ordered toolbar buttons (index 0 has highest priority) */
-  Gtk::MenuButton menu_button_;                /*!< Trailing overflow ("More options") menu button */
-  Glib::RefPtr<Gio::Menu> overflow_menu_;      /*!< Menu model populated with the hidden buttons */
+  void unparent_children();
 
-  int spacing_ = 0; /*!< Horizontal spacing between toolbar children, taken from CSS margins */
-
-  int measure_button_width(const OverflowToolbarButton& button) const;
-  void populate_overflow_menu(size_t first_hidden_index);
+  class LabelledButton;
+  struct Command
+  {
+    LabelledButton* full;
+    Gtk::Button* compact;
+    Gtk::Button* menu_item;
+    unsigned priority;
+    size_t group;
+  };
+  bool large_buttons_ = true;
+  bool left_aligned_ = false;
+  std::vector<Command> commands_;
+  std::vector<Gtk::Separator*> separators_;
+  sigc::connection destroy_connection_;
+  Gtk::MenuButton more_;
+  Gtk::Popover popover_;
+  Gtk::Box menu_{Gtk::Orientation::VERTICAL};
+  int spacing() const
+  {
+    return large_buttons_ ? 2 : 6;
+  }
 };

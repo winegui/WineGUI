@@ -22,6 +22,7 @@
 
 #include "app_list_struct.h"
 #include "bottle_types.h"
+#include "machine_status.h"
 #include <glibmm/ustring.h>
 #include <gtkmm/grid.h>
 #include <gtkmm/image.h>
@@ -153,6 +154,20 @@ public:
   {
     return description_;
   };
+  void update_state(bool running);
+  bool broken() const
+  {
+    return !problem_.empty();
+  }
+  const Glib::ustring& problem() const
+  {
+    return problem_;
+  }
+  const Glib::ustring& logo() const
+  {
+    return logo_path_;
+  }
+
   /// set status
   void status(const bool status)
   {
@@ -315,11 +330,12 @@ public:
 
 protected:
   // Widgets
-  Gtk::Grid grid;          /*!< The main grid for the listbox item */
-  Gtk::Image image;        /*!< Windows logo of the Wine bottle */
-  Gtk::Label name_label;   /*!< Name of the Wine Bottle */
-  Gtk::Image status_icon;  /*!< Status icon of the Wine Bottle */
-  Gtk::Label status_label; /*!< Status of the Wine Bottle */
+  Gtk::Grid grid;        /*!< The main grid for the listbox item */
+  Gtk::Image image;      /*!< Windows logo of the Wine bottle */
+  Gtk::Label name_label; /*!< Name of the Wine Bottle */
+  Gtk::Label system_label;
+  Glib::ustring logo_path_, problem_;
+  MachineStatus status_stack{MachineStatus::Placement::Sidebar};
 
 private:
   Glib::ustring name_;

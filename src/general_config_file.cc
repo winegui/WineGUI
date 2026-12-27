@@ -59,6 +59,11 @@ bool GeneralConfigFile::write_config_file(const GeneralConfigData& general_confi
     keyfile->set_boolean("General", "DisplayDefaultWineMachine", general_config.display_default_wine_machine);
     keyfile->set_boolean("General", "EnableLoggingStderr", general_config.enable_logging_stderr);
     keyfile->set_boolean("General", "CheckForUpdatesStartup", general_config.check_for_updates_startup);
+    keyfile->set_boolean("General", "RememberRecentApps", general_config.remember_recent_apps);
+    const auto scheme = general_config.color_scheme;
+    keyfile->set_string("General", "ColorScheme", scheme == ColorScheme::Light ? "light" : scheme == ColorScheme::Dark ? "dark" : "system");
+    keyfile->set_boolean("General", "ShowMachineHeader", general_config.show_machine_header);
+    keyfile->set_boolean("General", "LargeToolbarButtons", general_config.large_toolbar_buttons);
     success = keyfile->save_to_file(config_file_path);
   }
   catch (const Glib::Error& ex)
@@ -122,6 +127,20 @@ GeneralConfigData GeneralConfigFile::read_config_file()
     {
       auto keyfile = Glib::KeyFile::create();
       keyfile->load_from_file(config_file_path);
+      if (keyfile->has_key("General", "ColorScheme"))
+      {
+        const auto scheme = keyfile->get_string("General", "ColorScheme");
+        if (scheme == "light")
+          general_config.color_scheme = ColorScheme::Light;
+        else if (scheme == "dark")
+          general_config.color_scheme = ColorScheme::Dark;
+      }
+      if (keyfile->has_key("General", "ShowMachineHeader"))
+        general_config.show_machine_header = keyfile->get_boolean("General", "ShowMachineHeader");
+      if (keyfile->has_key("General", "LargeToolbarButtons"))
+        general_config.large_toolbar_buttons = keyfile->get_boolean("General", "LargeToolbarButtons");
+      if (keyfile->has_key("General", "RememberRecentApps"))
+        general_config.remember_recent_apps = keyfile->get_boolean("General", "RememberRecentApps");
       general_config.default_folder = keyfile->get_string("General", "DefaultFolder");
       general_config.display_default_wine_machine = keyfile->get_boolean("General", "DisplayDefaultWineMachine");
       general_config.enable_logging_stderr = keyfile->get_boolean("General", "EnableLoggingStderr");

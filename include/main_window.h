@@ -20,7 +20,6 @@
  */
 #pragma once
 
-#include "app_list_model_column.h"
 #include "app_list_struct.h"
 #include "bottle_item.h"
 #include "bottle_new_assistant.h"
@@ -28,11 +27,17 @@
 #include "create_shortcut_window.h"
 #include "dialog_window.h"
 #include "general_config_struct.h"
+#include "machine_status.h"
 #include "overflow_toolbar.h"
+#include "responsive_box.h"
+#include <atomic>
+#include <functional>
+#include <future>
 #include <gtkmm.h>
 #include <iostream>
 #include <list>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -55,25 +60,27 @@ public:
   sigc::signal<void()> show_clone_window;                       /*!< show Clone window signal */
   sigc::signal<void()> show_configure_window;                   /*!< show Settings window signal */
   sigc::signal<void(Gtk::Window*)> delete_bottle;               /*!< remove the active bottle signal (with parent window for the confirm dialog) */
-  sigc::signal<void()> show_add_app_window;                     /*!< show add application window signal */
-  sigc::signal<void()> show_remove_app_window;                  /*!< show remove application window signal */
+  sigc::signal<void(ApplicationData)> edit_shortcut;
+  sigc::signal<void(const string&)> remove_shortcut;
+  sigc::signal<void()> show_add_app_window;                                 /*!< show add application window signal */
+  sigc::signal<void(const Glib::ustring&)> show_remove_app_window;          /*!< show remove application window signal */
   sigc::signal<void(std::vector<ShortcutAppData>)> prepare_create_shortcut; /*!< provide the create shortcut window with the full app list */
-  sigc::signal<void()> show_create_shortcut_window;                         /*!< show create shortcut window signal */
-  sigc::signal<void(const NewBottleStruct&)> new_bottle;                    /*!< Create new Wine Bottle Signal */
+  sigc::signal<void(const ApplicationData&, bool)> export_shortcut;
+  sigc::signal<void()> show_create_shortcut_window;         /*!< show create shortcut window signal */
+  sigc::signal<void(const NewBottleStruct&)> new_bottle;    /*!< Create new Wine Bottle Signal */
   sigc::signal<void(Gtk::Window*)> show_wine_runner_window; /*!< show Wine runner window signal (with parent window, eg. the modal assistant) */
   sigc::signal<void(string, bool)> run_executable;          /*!< Run an EXE or MSI application in Wine with provided filename */
-  sigc::signal<void(string)> run_program;                   /*!< Run program in Wine */
+  sigc::signal<void(string, string)> run_program;           /*!< Run program in Wine */
   sigc::signal<void()> open_c_drive;                        /*!< Open C: drive signal */
   sigc::signal<void()> reboot_bottle;                       /*!< Emulate reboot signal */
   sigc::signal<void()> update_bottle;                       /*!< Update Wine bottle signal */
   sigc::signal<void()> open_log_file;                       /*!< Open log file signal */
   sigc::signal<void()> kill_running_processes;              /*!< Kill all running processes signal */
-  // TODO: Right menu click won't work anymore in GTK4
-  // sigc::signal<bool(GdkEventButton*)> right_click_menu; /*!< Right-mouse click in list box signal */
 
   explicit MainWindow();
   virtual ~MainWindow();
 
+  std::function<void(const string&)> launch_callback(const BottleItem& machine, const string& key);
   void set_wine_bottles(std::list<BottleItem>& bottles);
   void select_row_bottle(BottleItem& bottle);
   void refresh_wine_runner_assistant();
@@ -102,9 +109,6 @@ public:
 
 protected:
   // Signal handlers
-  void on_setup_label(const Glib::RefPtr<Gtk::ListItem>& list_item);
-  void on_bind_icon_and_name(const Glib::RefPtr<Gtk::ListItem>& list_item);
-  void on_app_row_right_click(const Glib::RefPtr<Gtk::ListItem>& list_item, Gtk::Widget* row_widget, double x, double y);
   void on_bottle_row_right_click(BottleItem* bottle, double x, double y);
   void on_error_message_check_version();
   void on_info_message_check_version();
@@ -113,37 +117,84 @@ protected:
 
   // Member functions
   std::vector<ShortcutAppData> get_all_applications() const;
-  void create_shortcut_for(const Glib::ustring& name, const Glib::ustring& description, const std::string& command, bool to_desktop);
 
   // Child widgets
   Gtk::Paned main_paned;                       /*!< The main paned panel */
   Glib::RefPtr<Gio::Settings> window_settings; /*!< Window settings to store our window settings, even during restarts */
   // Left widgets
-  Gtk::ScrolledWindow scrolled_window_bottles_listbox;       /*!< Scrolled Window container, which contains the listbox of bottles */
-  Gtk::ListBox bottles_listbox;                              /*!< Listbox of Wine bottles in the left panel */
-  Gtk::PopoverMenu bottles_context_menu;                     /*!< Right-click context menu for a bottle row */
-  Glib::RefPtr<Gio::SimpleActionGroup> bottles_action_group; /*!< Action group backing the bottle row context menu */
-  // Right widgets
-  Gtk::ScrolledWindow detail_grid_scrolled_window_detail;           /*!< Scrolled Window container for the detail grid */
-  Gtk::Box right_vbox;                                              /*!< Right panel vertical box */
-  Gtk::Box app_list_vbox;                                           /*!< Application list vertical box */
-  Gtk::Box app_list_top_hbox;                                       /*!< Horizontal box above the app list */
-  Gtk::SearchEntry app_list_search_entry;                           /*!< Application list search entry */
-  Gtk::Paned container_paned;                                       /*!< Main container horizontal paned panel */
-  Glib::RefPtr<Gio::ListStore<AppListModelColumns>> app_list_store; /*!< Application list store */
-  Glib::RefPtr<Gtk::SingleSelection> app_list_selection_model;      /*!< Application list selection model */
-  Glib::RefPtr<Gtk::SignalListItemFactory> app_list_factory;        /*!< Application list factory */
-  Glib::RefPtr<Gtk::FilterListModel> app_list_filter_list_model;    /*!< Application list filter list model */
-  Glib::RefPtr<Gtk::StringFilter> app_list_filter;                  /*!< Application list filter */
-  OverflowToolbar toolbar;                                          /*!< Toolbar at top, moves non-fitting actions into an overflow menu */
-  Gtk::Separator separator1;                                        /*!< Separator */
-  Gtk::Grid detail_grid;                                            /*!< Grid layout container to have multiple rows & columns below the toolbar */
-  Gtk::ScrolledWindow app_list_scrolled_window;                     /*!< Scrolled Window container for app list */
-  Gtk::ListView app_list_list_view;                                 /*!< List of applications put inside a list view */
-  Gtk::PopoverMenu app_list_context_menu;                           /*!< Right-click context menu for an application row */
-  Glib::RefPtr<Gio::SimpleActionGroup> app_list_action_group;       /*!< Action group backing the app row context menu */
-  ShortcutAppData app_context_data_;                                /*!< Application data of the currently right-clicked row */
+  Gtk::ScrolledWindow scrolled_window_bottles_listbox; /*!< Scrolled Window container, which contains the listbox of bottles */
+  Gtk::ListBox bottles_listbox;                        /*!< Listbox of Wine bottles in the left panel */
+  Gtk::PopoverMenu bottles_context_menu;               /*!< Right-click context menu for a bottle row */
+  ResponsiveBox root{[this](int width) { update_layout(width, get_height()); }};
+  ResponsiveBox center{[this](int width) { adapt_dashboard(width); }};
+  Gtk::Box machines{Gtk::Orientation::VERTICAL};
+  Gtk::Box dashboard{Gtk::Orientation::VERTICAL}, overview{Gtk::Orientation::VERTICAL, 14};
+  Gtk::Box applications{Gtk::Orientation::VERTICAL}, groups{Gtk::Orientation::VERTICAL}, recent{Gtk::Orientation::VERTICAL};
+  Gtk::Box tools{Gtk::Orientation::HORIZONTAL, 6};
+  Gtk::Box recent_section{Gtk::Orientation::VERTICAL, 14};
+  Gtk::Paned container_paned;
+  Gtk::ScrolledWindow center_scroll, apps_scroll;
+  Gtk::Box machine_header{Gtk::Orientation::HORIZONTAL, 6};
+  OverflowToolbar machine_toolbar;
+  Gtk::MenuButton drawer;
+  ToolbarButtonContent drawer_content{"Applications", "view-list-symbolic"};
+  Gtk::Popover drawer_panel;
+  Gtk::SearchEntry machine_search, app_list_search_entry;
+  MachineStatus state{MachineStatus::Placement::Header};
+  Gtk::Label machine_count, totals, running_total, subtitle, problem, architecture, dxvk, vkd3d, usage, prefix_size;
+  Gtk::Label empty{"Select a machine or use + to create one"};
+  Gtk::Image logo;
+  Gtk::Label runner_subtitle;
+  Gtk::LevelBar disk;
+  Gtk::Box hero{Gtk::Orientation::HORIZONTAL, 6}, top_cards{Gtk::Orientation::HORIZONTAL, 12}, bottom_cards{Gtk::Orientation::HORIZONTAL, 12};
+  sigc::connection poll, redraw, metrics_timer;
+  std::future<std::set<string>> snapshot;
+  std::set<string> running;
+  std::future<std::pair<string, string>> measurement;
+  std::shared_ptr<std::atomic_bool> cancelled;
+  bool compact = false;
+  int docked_applications_width = 0;
+  string measured_path;
+  struct Entry
+  {
+    ApplicationData data;
+    Glib::RefPtr<Gdk::Texture> icon;
+    string group, key;
+  };
+  std::vector<Entry> entries;
+  std::set<string> favourites, collapsed;
+  std::vector<string> history;
+  string library_path;
+  void load_library(const string& prefix);
+  void save_library();
+  std::map<string, int64_t> launch_times;
+  std::shared_ptr<int> history_session; // Invalidated on opt-out, including for launches still being prepared.
 
+  void record_launch(const string& path, const string& key);
+  void add_app_actions(Gtk::Box& parent, Gtk::MenuButton& opener, const Entry& item, bool is_recent, bool runnable);
+  void render_apps();
+  void render_recent();
+  bool short_window = false;
+  Gtk::Widget& app_row(const Entry& entry, bool is_recent);
+  void launch(const Entry& entry);
+  void update_status();
+  void refresh_snapshot();
+  void collect_metrics();
+  void update_layout(int width, int height);
+  void adapt_dashboard(int width);
+  void build_dashboard();
+  void build_cards();
+  void build_panels();
+  void start_measurement(const string& path);
+  BottleItem* selected_machine();
+  enum class RunnerAction
+  {
+    Launch,
+    Shortcut
+  };
+  bool check_runner(RunnerAction action);
+  void show_runner_error(const BottleItem& machine, const Glib::ustring& reason, RunnerAction action);
+  std::shared_ptr<int> launch_lifetime = std::make_shared<int>(0);
   // Detailed info labels on the right panel
   Gtk::Label name_label;              /*!< Bottle name */
   Gtk::Label folder_name_label;       /*!< Folder name */
@@ -159,22 +210,10 @@ protected:
   Gtk::Label description_label;       /*!< description text */
 
   // Toolbar buttons
-  Gtk::Button new_button;            /*!< New toolbar button */
-  Gtk::Button edit_button;           /*!< Edit toolbar button */
-  Gtk::Button clone_button;          /*!< Clone toolbar button */
-  Gtk::Button configure_button;      /*!< Configure toolbar button */
-  Gtk::Button run_button;            /*!< Run... toolbar button */
-  Gtk::Button open_c_driver_button;  /*!< Open C:\ drive toolbar button */
-  Gtk::Button reboot_button;         /*!< Reboot toolbar button */
-  Gtk::Button update_button;         /*!< Update toolbar button */
-  Gtk::Button open_log_file_button;  /*!< Open log file toolbar button */
-  Gtk::Button kill_processes_button; /*!< Kill processes toolbar button */
-
+  Gtk::Button new_button; /*!< New toolbar button */
   // Other various buttons
-  Gtk::Button add_app_list_button;             /*!< Button that add shortcut item to application list */
-  Gtk::Button remove_app_list_button;          /*!< Button that remove shortcut item to application list */
-  Gtk::Button create_shortcut_app_list_button; /*!< Button that creates a host (menu/desktop) shortcut for the selected application */
-  Gtk::Button refresh_app_list_button;         /*!< Button that refreshes the application list */
+  Gtk::Button add_app_list_button;     /*!< Button that add shortcut item to application list */
+  Gtk::Button refresh_app_list_button; /*!< Button that refreshes the application list */
 
 private:
   // Dialogs
@@ -202,8 +241,6 @@ private:
 
   // Signal handlers
   void on_bottle_row_clicked(Gtk::ListBoxRow* row);
-  void on_app_list_search();
-  void on_application_row_activated(unsigned int position);
   void on_new_bottle_apply();
 
   // Private methods
@@ -215,8 +252,5 @@ private:
   void check_version_update(bool show_equal_or_error = false);
   void check_version(bool show_equal_or_error);
   void load_stored_window_settings();
-  void create_left_panel();
-  void create_right_panel();
-  void set_sensitive_toolbar_buttons(bool sensitive);
-  static void cc_list_box_update_header_func(Gtk::ListBoxRow* list_box_row, Gtk::ListBoxRow* before);
+  void set_machine_actions_enabled(bool sensitive);
 };

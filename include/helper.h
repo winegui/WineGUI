@@ -19,8 +19,10 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #pragma once
+#include <set>
 
 #include <chrono>
+#include <functional>
 #include <glibmm/dispatcher.h>
 #include <map>
 #include <memory>
@@ -88,12 +90,14 @@ public:
                                         bool debug_logging = false,
                                         bool stderr_output = true,
                                         const string& wine_bin_path = "",
-                                        int cpu_core_limit = 0);
+                                        int cpu_core_limit = 0,
+                                        std::function<void(const string&)> complete = {});
   static void write_to_log_file(const string& logging_bottle_prefix, const string& logging);
   static string get_log_file_path(const string& logging_bottle_prefix);
   static WineServerWaitResult wait_until_wineserver_is_terminated(const string& prefix_path,
                                                                   const string& wine_bin_path = "",
                                                                   std::chrono::milliseconds timeout = std::chrono::seconds(60));
+  static std::set<string> running_prefixes();
   static bool has_running_wine_application(const string& prefix_path, bool include_background = false);
   static int determine_wine_executable();
   static string get_wine_executable_location(bool prefer_wine64 = false, const string& wine_bin_path = "");

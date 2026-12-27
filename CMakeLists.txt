@@ -67,7 +67,7 @@ find_package(Threads REQUIRED)
 
 # Use the package PkgConfig to detect GTK+ headers/library files (gtkmm 4.10+ for Gtk::FileDialog)
 find_package(PkgConfig REQUIRED)
-PKG_CHECK_MODULES(GTKMM REQUIRED gtkmm-4.0>=4.10)
+PKG_CHECK_MODULES(GTKMM REQUIRED IMPORTED_TARGET gtkmm-4.0>=4.10)
 
 # JSON parser (header-only, used for the GitHub API responses of the Wine runner downloads)
 # Debian/Ubuntu package: nlohmann-json3-dev. Fallback: fetch a checksum-pinned copy at configure time.
@@ -100,6 +100,7 @@ set(HEADERS
   include/application.h
   include/main_window.h
   include/overflow_toolbar.h
+  include/responsive_box.h
   include/add_app_window.h
   include/remove_app_window.h
   include/create_shortcut_window.h
@@ -113,6 +114,7 @@ set(HEADERS
   include/bottle_manager.h
   include/bottle_config_file.h
   include/bottle_item.h
+  include/machine_status.h
   include/bottle_new_assistant.h
   include/about_dialog.h
   include/general_config_file.h
@@ -129,6 +131,9 @@ set(SOURCES
   src/application.cc
   src/main.cc
   src/main_window.cc
+  src/dashboard.cc
+  src/launch_history.cc
+  src/application_panel.cc
   src/overflow_toolbar.cc
   src/add_app_window.cc
   src/remove_app_window.cc
@@ -156,6 +161,8 @@ set(SOURCES
 )
 
 if(NOT UNITTEST)
+  pkg_check_modules(ADWAITA REQUIRED IMPORTED_TARGET libadwaita-1>=1.4)
+
   # Install and recompile glib gsettings schema
   add_schema("org.melroy.winegui.gschema.xml" GSCHEMA_RING)
 
@@ -166,7 +173,7 @@ if(NOT UNITTEST)
   set_target_properties(${PROJECT_TARGET} PROPERTIES CXX_EXTENSIONS OFF)
 
   # Linking Threads, GTKMM and nlohmann JSON
-  target_link_libraries(${PROJECT_TARGET} Threads::Threads ${CMAKE_THREAD_LIBS_INIT} ${GTKMM_LIBRARIES} nlohmann_json::nlohmann_json)
+  target_link_libraries(${PROJECT_TARGET} Threads::Threads ${CMAKE_THREAD_LIBS_INIT} ${GTKMM_LIBRARIES} PkgConfig::ADWAITA nlohmann_json::nlohmann_json)
 
   target_include_directories(${PROJECT_TARGET} PRIVATE ${GTKMM_INCLUDE_DIRS} ${PROJECT_SOURCE_DIR}/include ${CMAKE_BINARY_DIR})
   target_link_directories(${PROJECT_TARGET} PRIVATE ${GTKMM_LIBRARY_DIRS})

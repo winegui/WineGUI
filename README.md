@@ -91,7 +91,7 @@ More information about Gtkmm4 can be found on the official [GTK documentation si
 
 ### Requirements
 
-WineGUI is created by using [GTK4 toolkit](https://www.gtk.org/) (Gtkmm C++-interface) and C++ code.
+WineGUI uses C++ with [gtkmm 4](https://gtkmm.gnome.org/) and [libadwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/).
 
 The following build dependencies should be met first:
 
@@ -99,6 +99,7 @@ The following build dependencies should be met first:
 - cmake (advised: v3.25 or newer)
 - ninja-build
 - libgtkmm-4.0-dev (implicit dependency with libgtk-4-dev and other dev packages)
+- libadwaita-1-dev (1.4 or newer)
 - libjson-glib-dev
 - nlohmann-json3-dev
 - pkg-config

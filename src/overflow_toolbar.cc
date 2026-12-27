@@ -19,56 +19,133 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "overflow_toolbar.h"
-#include <numeric>
+#include <algorithm>
 
-OverflowToolbar::OverflowToolbar() : Gtk::Widget(), overflow_menu_(Gio::Menu::create())
+namespace
 {
-  set_layout_manager(Glib::RefPtr<Gtk::LayoutManager>()); // We manage the layout manually via the *_vfunc overrides
-  set_overflow(Gtk::Overflow::HIDDEN);
+  int extent(const Gtk::Widget& widget, Gtk::Orientation axis)
+  {
+    int minimum, natural, min_baseline, natural_baseline;
+    widget.measure(axis, -1, minimum, natural, min_baseline, natural_baseline);
+    return natural;
+  }
+}
 
-  // Trailing "More options" overflow button, only shown when something doesn't fit
-  menu_button_.set_icon_name("view-more-symbolic");
-  menu_button_.set_tooltip_text("More options");
-  menu_button_.set_menu_model(overflow_menu_);
-  // Keep the button "visible" so it always measures to a real size; whether it actually
-  // participates in the layout is controlled per-allocation via set_child_visible().
-  menu_button_.set_child_visible(false);
-  menu_button_.set_parent(*this);
+OverflowToolbar::OverflowToolbar() : Glib::ObjectBase("WineGuiOverflowToolbar"), Gtk::Widget()
+{
+  set_layout_manager({});
+  set_overflow(Gtk::Overflow::HIDDEN);
+  set_valign(Gtk::Align::CENTER);
+  more_.set_icon_name("view-more-symbolic");
+  more_.set_tooltip_text("More machine actions");
+  more_.set_valign(Gtk::Align::CENTER);
+  popover_.set_child(menu_);
+  more_.set_popover(popover_);
+  more_.set_parent(*this);
+  // Managed widgets are disposed by GTK before their C++ destructor runs.
+  destroy_connection_ = signal_destroy().connect(sigc::mem_fun(*this, &OverflowToolbar::unparent_children), false);
 }
 
 OverflowToolbar::~OverflowToolbar()
 {
-  // Unparent every remaining child, otherwise gtkmm warns on destruction.
-  //
-  // We deliberately walk GTK's live child list here instead of iterating buttons_.
-  // The buttons are owned by the caller (they are direct members of MainWindow) and,
-  // depending on member declaration order, may already have been destroyed by the time
-  // this destructor runs. Dereferencing their (now dangling) pointers in buttons_ would
-  // be undefined behaviour. get_first_child()/get_next_sibling() only ever return
-  // children GTK still considers alive, so this is safe regardless of destruction order.
-  while (Gtk::Widget* child = get_first_child())
+  unparent_children();
+}
+
+void OverflowToolbar::unparent_children()
+{
+  // Whichever runs first (GTK disposal or C++ destruction) owns cleanup.
+  if (!destroy_connection_.connected())
+    return;
+  destroy_connection_.disconnect();
+  while (auto child = get_first_child())
     child->unparent();
 }
 
-void OverflowToolbar::set_buttons(const std::vector<OverflowToolbarButton>& buttons)
+ToolbarButtonContent::ToolbarButtonContent(const Glib::ustring& label, const Glib::ustring& icon) : Gtk::Box(Gtk::Orientation::HORIZONTAL, 5)
 {
-  // Unparent any previously registered buttons
-  for (auto& toolbar_button : buttons_)
+  image_.set_from_icon_name(icon);
+  append(image_);
+  append(*Gtk::make_managed<Gtk::Label>(label));
+}
+
+void ToolbarButtonContent::set_large(bool large)
+{
+  set_orientation(large ? Gtk::Orientation::VERTICAL : Gtk::Orientation::HORIZONTAL);
+  set_spacing(large ? 4 : 5);
+  image_.set_pixel_size(large ? 22 : -1);
+}
+
+class OverflowToolbar::LabelledButton : public Gtk::Button
+{
+public:
+  LabelledButton(const Glib::ustring& label, const Glib::ustring& icon, const Glib::ustring& action) : content_(label, icon)
   {
-    if (toolbar_button.button->get_parent() == this)
-      toolbar_button.button->unparent();
+    set_action_name(action);
+    set_child(content_);
   }
 
-  buttons_ = buttons;
-
-  // Parent the new buttons before the trailing menu button so the menu button stays last in the child list
-  for (auto& toolbar_button : buttons_)
+  void set_large(bool large)
   {
-    toolbar_button.button->unparent();
-    toolbar_button.button->insert_before(*this, menu_button_);
+    content_.set_large(large);
   }
 
+private:
+  ToolbarButtonContent content_;
+};
+
+Gtk::Button* OverflowToolbar::make_button(const Glib::ustring& label, const Glib::ustring& icon, const Glib::ustring& action)
+{
+  return Gtk::make_managed<LabelledButton>(label, icon, action);
+}
+
+void OverflowToolbar::set_large_buttons(bool large)
+{
+  if (large_buttons_ == large)
+    return;
+
+  large_buttons_ = large;
+  more_.set_has_frame(large);
+  for (const auto& command : commands_)
+    command.full->set_large(large);
   queue_resize();
+}
+
+void OverflowToolbar::set_left_aligned(bool left_aligned)
+{
+  if (left_aligned_ == left_aligned)
+    return;
+
+  left_aligned_ = left_aligned;
+  queue_allocate();
+}
+
+void OverflowToolbar::add_button(const Glib::ustring& label, const Glib::ustring& icon, const Glib::ustring& action, unsigned priority)
+{
+  auto compact = Gtk::make_managed<Gtk::Button>();
+  compact->set_has_frame(false);
+  compact->set_action_name(action);
+  compact->set_icon_name(icon);
+  compact->set_tooltip_text(label);
+  auto full = Gtk::make_managed<LabelledButton>(label, icon, action);
+  full->set_has_frame(false);
+  full->set_large(large_buttons_);
+  Command command{full, compact, make_button(label, icon, action), priority, separators_.size()};
+  command.full->insert_before(*this, more_);
+  command.compact->insert_before(*this, more_);
+  command.menu_item->add_css_class("flat");
+  command.menu_item->get_child()->set_halign(Gtk::Align::START);
+  command.menu_item->signal_clicked().connect([this]() { popover_.popdown(); });
+  menu_.append(*command.menu_item);
+  // Only the fit calculation uses priority order. GTK keeps the widget and tab order.
+  commands_.push_back(command);
+  std::ranges::stable_sort(commands_, {}, &Command::priority);
+}
+
+void OverflowToolbar::add_separator()
+{
+  auto separator = Gtk::make_managed<Gtk::Separator>(Gtk::Orientation::VERTICAL);
+  separator->insert_before(*this, more_);
+  separators_.push_back(separator);
 }
 
 Gtk::SizeRequestMode OverflowToolbar::get_request_mode_vfunc() const
@@ -76,123 +153,90 @@ Gtk::SizeRequestMode OverflowToolbar::get_request_mode_vfunc() const
   return Gtk::SizeRequestMode::CONSTANT_SIZE;
 }
 
-int OverflowToolbar::measure_button_width(const OverflowToolbarButton& button) const
+void OverflowToolbar::measure_vfunc(Gtk::Orientation axis, int, int& minimum, int& natural, int& minimum_baseline, int& natural_baseline) const
 {
-  int child_min = 0, child_nat = 0, ignore_min = 0, ignore_nat = 0;
-  button.button->measure(Gtk::Orientation::HORIZONTAL, -1, child_min, child_nat, ignore_min, ignore_nat);
-  return child_nat;
-}
-
-void OverflowToolbar::measure_vfunc(
-    Gtk::Orientation orientation, int /*for_size*/, int& minimum, int& natural, int& minimum_baseline, int& natural_baseline) const
-{
-  minimum_baseline = -1;
-  natural_baseline = -1;
-
-  if (orientation == Gtk::Orientation::HORIZONTAL)
+  minimum_baseline = natural_baseline = -1;
+  minimum = extent(more_, axis);
+  if (axis == Gtk::Orientation::HORIZONTAL)
   {
-    // Natural width: all buttons laid out side by side. Minimum width: just the overflow menu button,
-    // so the toolbar (and therefore the whole window) can shrink far and rely on overflow.
-    int menu_min = 0, menu_nat = 0, ignore_min = 0, ignore_nat = 0;
-    menu_button_.measure(Gtk::Orientation::HORIZONTAL, -1, menu_min, menu_nat, ignore_min, ignore_nat);
-
-    int total_natural = std::accumulate(buttons_.begin(), buttons_.end(), 0, [this](int sum, const OverflowToolbarButton& toolbar_button)
-                                        { return sum + measure_button_width(toolbar_button) + spacing_; });
-
-    minimum = menu_min;
-    natural = total_natural > 0 ? total_natural : menu_nat;
+    natural = 0;
+    for (const auto& command : commands_)
+      natural += (natural ? spacing() : 0) + extent(*command.full, axis);
+    for (auto separator : separators_)
+      natural += spacing() + extent(*separator, axis);
+    natural = std::max(minimum, natural);
   }
   else
   {
-    // Height: tallest child (buttons and the menu button share a single row)
-    int max_min = 0, max_nat = 0;
-    for (const auto& toolbar_button : buttons_)
-    {
-      int child_min = 0, child_nat = 0, ignore_min = 0, ignore_nat = 0;
-      toolbar_button.button->measure(Gtk::Orientation::VERTICAL, -1, child_min, child_nat, ignore_min, ignore_nat);
-      max_min = std::max(max_min, child_min);
-      max_nat = std::max(max_nat, child_nat);
-    }
-    int menu_min = 0, menu_nat = 0, ignore_min = 0, ignore_nat = 0;
-    menu_button_.measure(Gtk::Orientation::VERTICAL, -1, menu_min, menu_nat, ignore_min, ignore_nat);
-    minimum = std::max(max_min, menu_min);
-    natural = std::max(max_nat, menu_nat);
-  }
-}
-
-void OverflowToolbar::populate_overflow_menu(size_t first_hidden_index)
-{
-  overflow_menu_->remove_all();
-  for (size_t i = first_hidden_index; i < buttons_.size(); ++i)
-  {
-    const auto& toolbar_button = buttons_[i];
-    if (toolbar_button.action_name.empty())
-      continue;
-
-    // The menu item is driven by its action, which the caller keeps in sync with the
-    // button sensitivity, so a disabled action shows up greyed out here automatically.
-    auto menu_item = Gio::MenuItem::create(toolbar_button.label, toolbar_button.action_name);
-    if (!toolbar_button.icon_name.empty())
-      menu_item->set_attribute_value("icon", Glib::Variant<Glib::ustring>::create(toolbar_button.icon_name));
-    overflow_menu_->append_item(menu_item);
+    for (const auto& command : commands_)
+      minimum = std::max({minimum, extent(*command.full, axis), extent(*command.compact, axis)});
+    natural = minimum;
   }
 }
 
 void OverflowToolbar::size_allocate_vfunc(int width, int height, int baseline)
 {
-  // Measure the overflow menu button once; we may need to reserve room for it
-  int menu_width = 0, menu_nat = 0, ignore_min = 0, ignore_nat = 0;
-  menu_button_.measure(Gtk::Orientation::HORIZONTAL, -1, menu_width, menu_nat, ignore_min, ignore_nat);
-  menu_width = menu_nat;
-
-  // Pre-measure every button so we can greedily decide which ones fit
-  std::vector<int> button_widths(buttons_.size(), 0);
-  int total_natural = 0;
-  for (size_t i = 0; i < buttons_.size(); ++i)
+  const auto horizontal = Gtk::Orientation::HORIZONTAL;
+  const int menu_width = extent(more_, horizontal);
+  const int gap = spacing();
+  const int divider_width = separators_.empty() ? 0 : gap + extent(*separators_.front(), horizontal);
+  std::vector<bool> visible_groups(separators_.size() + 1);
+  // Stacked icons keep their labels. In compact mode only the launch label is essential.
+  size_t visible = 0;
+  int used = 0;
+  for (const auto& command : commands_)
   {
-    button_widths[i] = measure_button_width(buttons_[i]);
-    total_natural += button_widths[i] + spacing_;
+    auto button = (large_buttons_ || visible == 0) ? command.full : command.compact;
+    int next = used + (visible ? gap : 0) + extent(*button, horizontal);
+    // Priority order can bring a group on screen before the groups to its left.
+    if (visible && !visible_groups[command.group])
+      next += divider_width;
+    const int reserve = visible + 1 < commands_.size() ? gap + menu_width : 0;
+    if (next + reserve > width)
+      break;
+    used = next;
+    visible_groups[command.group] = true;
+    ++visible;
+  }
+  const bool overflow = visible < commands_.size();
+  if (overflow)
+    used += menu_width + (visible ? gap : 0);
+
+  // Spend remaining space on text in the same priority order as the actions.
+  size_t labelled = large_buttons_ ? visible : std::min<size_t>(visible, 1);
+  while (labelled < visible)
+  {
+    const auto& command = commands_[labelled];
+    int extra = extent(*command.full, horizontal) - extent(*command.compact, horizontal);
+    if (used + extra > width)
+      break;
+    used += extra;
+    ++labelled;
+  }
+  for (size_t i = 0; i < commands_.size(); ++i)
+  {
+    const auto& command = commands_[i];
+    command.full->set_child_visible(i < labelled);
+    command.compact->set_child_visible(i >= labelled && i < visible);
+    command.menu_item->set_visible(i >= visible);
+  }
+  more_.set_child_visible(overflow);
+
+  bool previous_group = visible_groups.front();
+  for (size_t group = 1; group < visible_groups.size(); ++group)
+  {
+    separators_[group - 1]->set_child_visible(previous_group && visible_groups[group]);
+    previous_group = previous_group || visible_groups[group];
   }
 
-  // Determine how many leading buttons fit. If everything fits we don't need the menu button at all.
-  size_t visible_count = buttons_.size();
-  bool needs_overflow = total_natural > width;
-  if (needs_overflow)
+  int x = left_aligned_ ? 0 : width - used;
+  for (auto button = get_first_child(); button; button = button->get_next_sibling())
   {
-    int budget = width - menu_width - spacing_; // reserve room for the trailing menu button
-    int used = 0;
-    visible_count = 0;
-    for (size_t i = 0; i < buttons_.size(); ++i)
-    {
-      int next = used + button_widths[i] + spacing_;
-      if (next > budget && visible_count > 0)
-        break;
-      used = next;
-      visible_count++;
-    }
-  }
-
-  // Show/hide buttons and fill the overflow menu with the remainder
-  for (size_t i = 0; i < buttons_.size(); ++i)
-    buttons_[i].button->set_child_visible(i < visible_count);
-  menu_button_.set_child_visible(needs_overflow);
-  if (needs_overflow)
-    populate_overflow_menu(visible_count);
-
-  // Allocate the visible buttons left to right on a single row
-  int x = 0;
-  for (size_t i = 0; i < visible_count; ++i)
-  {
-    Gtk::Allocation allocation(x, 0, button_widths[i], height);
-    buttons_[i].button->size_allocate(allocation, baseline);
-    x += button_widths[i] + spacing_;
-  }
-
-  // Allocate the overflow menu button flush to the right edge
-  if (needs_overflow)
-  {
-    int menu_x = std::max(x, width - menu_width);
-    Gtk::Allocation allocation(menu_x, 0, menu_width, height);
-    menu_button_.size_allocate(allocation, baseline);
+    if (!button->get_child_visible())
+      continue;
+    const int size = extent(*button, horizontal);
+    Gtk::Allocation allocation(x, 0, size, height);
+    button->size_allocate(allocation, baseline);
+    x += size + gap;
   }
 }

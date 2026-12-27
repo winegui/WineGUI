@@ -2,7 +2,7 @@
  * Copyright (c) 2019-2025 WineGUI
  *
  * \file    preferences_window.cc
- * \brief   Application preferences GTK3 window class
+ * \brief   Application preferences GTK4 window class
  * \author  Melroy van den Berg <melroy@melroy.org>
  *
  * This program is free software: you can redistribute it and/or modify
@@ -21,129 +21,115 @@
 #include "preferences_window.h"
 #include "general_config_file.h"
 
-/**
- * \brief Constructor
- * \param parent Reference to parent GTK Window
- */
+namespace
+{
+  AdwPreferencesGroup* add_group(Gtk::Box& parent, const char* title)
+  {
+    auto group = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
+    adw_preferences_group_set_title(group, title);
+    gtk_box_append(parent.gobj(), GTK_WIDGET(group));
+    return group;
+  }
+
+  AdwSwitchRow* add_switch(AdwPreferencesGroup* group, const char* title, const char* subtitle)
+  {
+    auto row = ADW_SWITCH_ROW(adw_switch_row_new());
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle);
+    adw_preferences_group_add(group, GTK_WIDGET(row));
+    return row;
+  }
+}
+
+void PreferencesWindow::apply_color_scheme(ColorScheme scheme)
+{
+  auto style = ADW_COLOR_SCHEME_DEFAULT;
+  if (scheme == ColorScheme::Light)
+    style = ADW_COLOR_SCHEME_FORCE_LIGHT;
+  else if (scheme == ColorScheme::Dark)
+    style = ADW_COLOR_SCHEME_FORCE_DARK;
+  adw_style_manager_set_color_scheme(adw_style_manager_get_default(), style);
+}
+
+void PreferencesWindow::add_color_scheme_row(AdwPreferencesGroup* group)
+{
+  auto row = ADW_ACTION_ROW(adw_action_row_new());
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), "Color scheme");
+  auto buttons = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL);
+  buttons->add_css_class("linked");
+  buttons->set_valign(Gtk::Align::CENTER);
+  light_button.set_group(system_button);
+  dark_button.set_group(system_button);
+
+  auto add = [this, buttons](Gtk::ToggleButton& button, ColorScheme scheme)
+  {
+    buttons->append(button);
+    button.signal_toggled().connect(
+        [this, &button, scheme]()
+        {
+          if (button.get_active())
+          {
+            selected_scheme_ = scheme;
+            apply_color_scheme(scheme);
+          }
+        });
+  };
+  add(system_button, ColorScheme::System);
+  add(light_button, ColorScheme::Light);
+  add(dark_button, ColorScheme::Dark);
+  adw_action_row_add_suffix(row, GTK_WIDGET(buttons->gobj()));
+  adw_preferences_group_add(group, GTK_WIDGET(row));
+}
+
 PreferencesWindow::PreferencesWindow(Gtk::Window& parent)
-    : vbox(Gtk::Orientation::VERTICAL, 4),
-      hbox_buttons(Gtk::Orientation::HORIZONTAL, 4),
-      header_preferences_label("Preferences"),
-      default_wine_location_header("Machine folder location"),
-      logging_stderr_header("Log standard error"),
-      default_wine_machine_header("Default Wine machine"),
-      select_folder_button("Select folder..."),
+    : vbox(Gtk::Orientation::VERTICAL),
+      hbox_buttons(Gtk::Orientation::HORIZONTAL, 6),
       save_button("Save"),
       cancel_button("Cancel")
 {
   set_transient_for(parent);
   set_title("WineGUI Preferences");
-  set_default_size(580, 420);
+  set_default_size(580, -1);
   set_modal(true);
 
-  vbox.set_margin(10);
+  auto scroll = Gtk::make_managed<Gtk::ScrolledWindow>();
+  scroll->set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
+  scroll->set_propagate_natural_height(true);
+  scroll->set_vexpand(true);
+  auto sections = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 24);
+  sections->set_margin(20);
+  sections->set_margin_bottom(6);
+  scroll->set_child(*sections);
+  vbox.append(*scroll);
 
-  Pango::FontDescription fd_label;
-  fd_label.set_size(12 * PANGO_SCALE);
-  fd_label.set_weight(Pango::Weight::BOLD);
-  auto font_label = Pango::Attribute::create_attr_font_desc(fd_label);
-  Pango::AttrList attr_list_header_label;
-  attr_list_header_label.insert(font_label);
-  header_preferences_label.set_attributes(attr_list_header_label);
-  header_preferences_label.set_margin_top(5);
-  header_preferences_label.set_margin_bottom(5);
-  vbox.append(header_preferences_label);
+  auto machines = add_group(*sections, "Machines");
+  default_folder_entry = ADW_ENTRY_ROW(adw_entry_row_new());
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(default_folder_entry), "Default storage location");
+  select_folder_button.set_icon_name("folder-open-symbolic");
+  select_folder_button.set_tooltip_text("Select a folder for Wine prefixes");
+  select_folder_button.add_css_class("flat");
+  select_folder_button.set_valign(Gtk::Align::CENTER);
+  adw_entry_row_add_suffix(default_folder_entry, GTK_WIDGET(select_folder_button.gobj()));
+  adw_preferences_group_add(machines, GTK_WIDGET(default_folder_entry));
+  display_default_wine_machine_switch = add_switch(machines, "Default Wine machine", "Show the default Wine machine (~/.wine) in the list.");
 
-  check_for_updates_switch.set_halign(Gtk::Align::END);
+  auto appearance = add_group(*sections, "Appearance");
+  add_color_scheme_row(appearance);
+  show_machine_header_switch = add_switch(appearance, "Show machine header", "Display the Windows icon and machine details beside the top buttons.");
+  large_toolbar_buttons_switch = add_switch(appearance, "Large toolbar buttons", "Show larger icons above the labels in the top toolbar.");
+  remember_recent_apps_switch = add_switch(appearance, "Recently launched", "Show and record recently launched applications for each machine.");
 
-  select_folder_button.set_tooltip_text("Change storage location of Wine prefixes");
-  default_folder_entry.set_hexpand(true);
-  // If needed we can always add a separate row with big headers, like with width 3:
-  // blbla_heading.set_markup("<big><b>Wow</b></big>");
+  auto general = add_group(*sections, "General");
+  enable_logging_stderr_switch = add_switch(general, "Log standard error", "Include standard error in the log file when logging is enabled.");
+  check_for_updates_switch = add_switch(general, "Check for updates", "Check automatically for updates during application startup.");
 
-  // Switch headers
-  default_wine_location_header.set_halign(Gtk::Align::START);
-  default_wine_location_header.set_markup("<b>Default storage location</b>");
-  default_wine_machine_header.set_halign(Gtk::Align::START);
-  default_wine_machine_header.set_markup("<b>Default Wine machine</b>");
-  logging_stderr_header.set_halign(Gtk::Align::START);
-  logging_stderr_header.set_markup("<b>Log Standard Error</b>");
-  check_for_updates_header.set_halign(Gtk::Align::START);
-  check_for_updates_header.set_markup("<b>Check for Updates</b>");
-
-  // Default Wine storage location
-  Gtk::Box* default_folder_vbox = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 6);
-  default_folder_vbox->set_hexpand(true);
-  default_folder_vbox->set_halign(Gtk::Align::FILL);
-  default_folder_vbox->append(default_wine_location_header);
-  auto default_folder_label = Gtk::make_managed<Gtk::Label>("Default Windows machines (Wine prefixes) storage location on disk.");
-  default_folder_label->set_halign(Gtk::Align::START);
-  default_folder_vbox->append(*default_folder_label);
-  Gtk::Box* default_folder_box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
-  default_folder_box->set_hexpand(true);
-  default_folder_box->append(default_folder_entry);
-  default_folder_box->append(select_folder_button);
-  default_folder_vbox->append(*default_folder_box);
-  default_folder_vbox->set_margin_bottom(10);
-  vbox.append(*default_folder_vbox);
-
-  vbox.append(*Gtk::make_managed<Gtk::Separator>(Gtk::Orientation::HORIZONTAL));
-
-  // Display default Wine machine
-  Gtk::Box* default_wine_machine_vbox = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 6);
-  default_wine_machine_vbox->set_hexpand(true);
-  default_wine_machine_vbox->set_halign(Gtk::Align::START);
-  default_wine_machine_vbox->append(default_wine_machine_header);
-  default_wine_machine_vbox->append(
-      *Gtk::make_managed<Gtk::Label>("If enabled, the default Wine machine will be displayed in the list. Located at: ~/.wine"));
-  Gtk::Box* default_wine_machine_box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
-  default_wine_machine_box->append(*default_wine_machine_vbox);
-  default_wine_machine_box->append(display_default_wine_machine_switch);
-  default_wine_machine_box->set_margin_top(10);
-  default_wine_machine_box->set_margin_bottom(10);
-  vbox.append(*default_wine_machine_box);
-
-  vbox.append(*Gtk::make_managed<Gtk::Separator>(Gtk::Orientation::HORIZONTAL));
-
-  // Log standard error
-  Gtk::Box* logging_stderr_vbox = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 6);
-  logging_stderr_vbox->set_hexpand(true);
-  logging_stderr_vbox->set_halign(Gtk::Align::START);
-  logging_stderr_vbox->append(logging_stderr_header);
-  logging_stderr_vbox->append(*Gtk::make_managed<Gtk::Label>("If logging is enabled, also log standard error to log file."));
-  Gtk::Box* logging_stderr_box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
-  logging_stderr_box->append(*logging_stderr_vbox);
-  logging_stderr_box->append(enable_logging_stderr_switch);
-  logging_stderr_box->set_margin_top(10);
-  logging_stderr_box->set_margin_bottom(10);
-  vbox.append(*logging_stderr_box);
-
-  vbox.append(*Gtk::make_managed<Gtk::Separator>(Gtk::Orientation::HORIZONTAL));
-
-  // Check for updates
-  Gtk::Box* check_updates_vbox = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 6);
-  check_updates_vbox->set_hexpand(true);
-  check_updates_vbox->set_halign(Gtk::Align::START);
-  check_updates_vbox->append(check_for_updates_header);
-  check_updates_vbox->append(*Gtk::make_managed<Gtk::Label>("Check automatically for updates during application startup."));
-  Gtk::Box* check_updates_box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
-  check_updates_box->append(*check_updates_vbox);
-  check_updates_box->append(check_for_updates_switch);
-  check_updates_box->set_margin_top(10);
-  check_updates_box->set_margin_bottom(10);
-  vbox.append(*check_updates_box);
-
-  vbox.append(*Gtk::make_managed<Gtk::Separator>(Gtk::Orientation::HORIZONTAL));
-
-  // Save/cancel buttons
   hbox_buttons.set_halign(Gtk::Align::END);
-  hbox_buttons.set_valign(Gtk::Align::END);
-  hbox_buttons.set_expand(true);
-  hbox_buttons.set_margin(6);
+  hbox_buttons.set_margin_top(10);
+  hbox_buttons.set_margin_end(20);
+  hbox_buttons.set_margin_bottom(14);
   hbox_buttons.append(save_button);
   hbox_buttons.append(cancel_button);
   vbox.append(hbox_buttons);
-
   set_child(vbox);
 
   // Signals
@@ -154,7 +140,7 @@ PreferencesWindow::PreferencesWindow(Gtk::Window& parent)
   signal_close_request().connect(
       [this]() -> bool
       {
-        set_visible(false);
+        on_cancel_button_clicked();
         return true; // stop default destroy
       },
       false);
@@ -173,10 +159,18 @@ PreferencesWindow::~PreferencesWindow()
 void PreferencesWindow::show()
 {
   GeneralConfigData general_config = GeneralConfigFile::read_config_file();
-  default_folder_entry.set_text(general_config.default_folder);
-  display_default_wine_machine_switch.set_active(general_config.display_default_wine_machine);
-  enable_logging_stderr_switch.set_active(general_config.enable_logging_stderr);
-  check_for_updates_switch.set_active(general_config.check_for_updates_startup);
+  saved_scheme_ = general_config.color_scheme;
+  selected_scheme_ = saved_scheme_;
+  system_button.set_active(saved_scheme_ == ColorScheme::System);
+  light_button.set_active(saved_scheme_ == ColorScheme::Light);
+  dark_button.set_active(saved_scheme_ == ColorScheme::Dark);
+  gtk_editable_set_text(GTK_EDITABLE(default_folder_entry), general_config.default_folder.c_str());
+  adw_switch_row_set_active(display_default_wine_machine_switch, general_config.display_default_wine_machine);
+  adw_switch_row_set_active(enable_logging_stderr_switch, general_config.enable_logging_stderr);
+  adw_switch_row_set_active(check_for_updates_switch, general_config.check_for_updates_startup);
+  adw_switch_row_set_active(show_machine_header_switch, general_config.show_machine_header);
+  adw_switch_row_set_active(large_toolbar_buttons_switch, general_config.large_toolbar_buttons);
+  adw_switch_row_set_active(remember_recent_apps_switch, general_config.remember_recent_apps);
   // Call parent present
   present();
 }
@@ -206,7 +200,7 @@ void PreferencesWindow::on_select_folder()
                           try
                           {
                             auto folder = dialog->select_folder_finish(result);
-                            default_folder_entry.set_text(folder->get_path());
+                            gtk_editable_set_text(GTK_EDITABLE(default_folder_entry), folder->get_path().c_str());
                           }
                           catch (const Gtk::DialogError& err)
                           {
@@ -224,6 +218,7 @@ void PreferencesWindow::on_select_folder()
  */
 void PreferencesWindow::on_cancel_button_clicked()
 {
+  apply_color_scheme(saved_scheme_);
   set_visible(false);
 }
 
@@ -234,10 +229,14 @@ void PreferencesWindow::on_save_button_clicked()
 {
   // Save preferences to disk
   GeneralConfigData general_config;
-  general_config.default_folder = default_folder_entry.get_text();
-  general_config.display_default_wine_machine = display_default_wine_machine_switch.get_active();
-  general_config.enable_logging_stderr = enable_logging_stderr_switch.get_active();
-  general_config.check_for_updates_startup = check_for_updates_switch.get_active();
+  general_config.default_folder = gtk_editable_get_text(GTK_EDITABLE(default_folder_entry));
+  general_config.display_default_wine_machine = adw_switch_row_get_active(display_default_wine_machine_switch);
+  general_config.enable_logging_stderr = adw_switch_row_get_active(enable_logging_stderr_switch);
+  general_config.check_for_updates_startup = adw_switch_row_get_active(check_for_updates_switch);
+  general_config.color_scheme = selected_scheme_;
+  general_config.show_machine_header = adw_switch_row_get_active(show_machine_header_switch);
+  general_config.large_toolbar_buttons = adw_switch_row_get_active(large_toolbar_buttons_switch);
+  general_config.remember_recent_apps = adw_switch_row_get_active(remember_recent_apps_switch);
   if (!GeneralConfigFile::write_config_file(general_config))
   {
     Gtk::MessageDialog dialog(*this, "Error occurred during saving generic config file.", false, Gtk::MessageType::ERROR, Gtk::ButtonsType::OK);

@@ -20,7 +20,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "bottle_item.h"
-#include <glibmm/markup.h>
+#include <glibmm/miscutils.h>
 
 #include "helper.h"
 #include "wine_defaults.h"
@@ -151,54 +151,54 @@ void BottleItem::CreateUI()
   windows_str.erase(std::remove_if(std::begin(windows_str), std::end(windows_str), [l = std::locale{}](auto ch) { return std::isspace(ch, l); }),
                     end(windows_str));
   Glib::ustring bit_str = BottleTypes::to_string(this->bit());
-  Glib::ustring filename_str = windows_str + "_" + bit_str + ".png";
+  if (windows_str.starts_with("windows"))
+    windows_str.erase(0, 7);
+  Glib::ustring filename_str = windows() == BottleTypes::Windows::Unknown ? "unknown.svg" : windows_str + ".svg";
   Glib::ustring name_str = this->name();
   Glib::ustring folder_name_str = this->folder_name();
   Glib::ustring name_label_text = (!name_str.empty()) ? name_str : folder_name_str; // Fallback to folder name
-  bool is_status = this->status();
-
-  // Set left side of the GUI
-  image.set(Helper::get_image_location("windows/" + filename_str));
-  image.set_pixel_size(32);
-  image.set_margin_start(6);
-  image.set_halign(Gtk::Align::START);
-
-  name_label.set_xalign(0.0);
-  name_label.set_markup("<span size=\"medium\"><b>" + Glib::Markup::escape_text(name_label_text) + "</b></span>");
-
-  Glib::ustring status_text = "Ready";
-  if (is_status)
+  logo_path_ = Helper::get_image_location("windows/" + filename_str);
+  image.set(logo_path_);
+  image.set_pixel_size(28);
+  name_label.add_css_class("wg-name");
+  name_label.set_text(name_label_text);
+  name_label.set_tooltip_text(name_label_text);
+  system_label.set_text(BottleTypes::to_string(windows()) + " (" + bit_str + ")");
+  for (auto label : {&name_label, &system_label})
   {
-    status_icon.set(Helper::get_image_location("ready.png"));
+    label->set_xalign(0);
+    label->set_hexpand(true);
+    label->set_ellipsize(Pango::EllipsizeMode::END);
+  }
+  system_label.add_css_class("wg-secondary");
+  if (!status())
+    problem_ = "Required prefix files are missing or unreadable. Check the prefix folder.";
+  else if (wine_version_ == "?" || wine_version_.empty())
+  {
+    const bool missing = !Helper::is_geproton_runner(wine_bin_path_) &&
+                         Glib::find_program_in_path(Helper::get_wine_executable_location(use_wine64_, wine_bin_path_)).empty();
+    problem_ = missing ? "Wine executable missing or not executable. Choose a runner in Edit Machine."
+                       : "Wine could not be verified. Check the runner in Edit Machine.";
   }
   else
   {
-    status_text = "Not Ready";
-    status_icon.set(Helper::get_image_location("not_ready.png"));
+    try
+    {
+      Helper::build_runner_environment(use_wine64_, wine_bin_path_);
+    }
+    catch (const std::runtime_error& error)
+    {
+      problem_ = error.what();
+    }
   }
-  status_icon.set_size_request(2, -1);
-  status_icon.set_halign(Gtk::Align::START);
-
-  status_label.set_text(status_text);
-  status_label.set_xalign(0.0);
-
-  grid.set_valign(Gtk::Align::CENTER);
-  grid.set_column_spacing(8);
-  grid.set_row_spacing(5);
-  // TODO: border-width is now removed in GKT4, need to find alternative like CSS
-  // grid.set_border_width(4);
-
+  update_state(false);
+  grid.set_column_spacing(7);
+  grid.set_row_spacing(2);
+  grid.set_margin(7);
   grid.attach(image, 0, 0, 1, 2);
-  // Agh, stupid GTK! Width 2 would be enough, add 8 extra = 10
-  // I can't control the gtk grid cell width
-  grid.attach_next_to(name_label, image, Gtk::PositionType::RIGHT, 10, 1);
-
-  grid.attach(status_icon, 1, 1, 1, 1);
-  grid.attach_next_to(status_label, status_icon, Gtk::PositionType::RIGHT, 1, 1);
-
-  set_size_request(-1, 65); // More height then default
-
-  // Finally at the grid to the ListBoxRow
+  grid.attach(name_label, 1, 0);
+  grid.attach(status_stack, 2, 0);
+  grid.attach(system_label, 1, 1, 2, 1);
   set_child(grid);
 }
 
@@ -211,4 +211,9 @@ std::string BottleItem::str_tolower(std::string s)
 {
   std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); });
   return s;
+}
+
+void BottleItem::update_state(bool running)
+{
+  status_stack.update(broken(), running);
 }

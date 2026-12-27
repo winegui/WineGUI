@@ -353,6 +353,21 @@ string Helper::run_program_under_wine(bool wine_64_bit,
   return Helper::run_program(prefix_path, debug_log_level, runner_program, working_directory, env_vars, give_error, stderr_output, exit_code);
 }
 
+// Watch the launcher itself. Inherited pipes can outlive it by hours.
+using LaunchCompletion = std::function<void(const string&)>;
+
+static void on_launcher_exit(GPid pid, int status, gpointer data)
+{
+  Glib::spawn_close_pid(pid);
+  const auto& complete = *static_cast<LaunchCompletion*>(data);
+  if (!WIFEXITED(status))
+    complete("The Wine launcher was terminated.");
+  else if (WEXITSTATUS(status) != 0)
+    complete("The Wine launcher exited with code " + std::to_string(WEXITSTATUS(status)) + ".");
+  else
+    complete({});
+}
+
 /**
  * \brief Launch a long-running Wine application without capturing pipes owned by Wine descendants.
  */
@@ -365,7 +380,8 @@ void Helper::launch_program_under_wine(bool wine_64_bit,
                                        bool debug_logging,
                                        bool stderr_output,
                                        const string& wine_bin_path,
-                                       int cpu_core_limit)
+                                       int cpu_core_limit,
+                                       LaunchCompletion complete)
 {
   if (is_geproton_runner(wine_bin_path))
   {
@@ -391,8 +407,14 @@ void Helper::launch_program_under_wine(bool wine_64_bit,
     command += " >/dev/null 2>&1";
   }
 
-  const Glib::SpawnFlags flags = Glib::SpawnFlags::STDOUT_TO_DEV_NULL | Glib::SpawnFlags::STDERR_TO_DEV_NULL | Glib::SpawnFlags::STDIN_FROM_DEV_NULL;
-  Glib::spawn_async(working_directory, {"/bin/sh", "-c", command}, flags);
+  auto flags = Glib::SpawnFlags::STDOUT_TO_DEV_NULL | Glib::SpawnFlags::STDERR_TO_DEV_NULL | Glib::SpawnFlags::STDIN_FROM_DEV_NULL;
+  if (complete)
+    flags |= Glib::SpawnFlags::DO_NOT_REAP_CHILD;
+  Glib::Pid pid = 0;
+  Glib::spawn_async(working_directory, {"/bin/sh", "-c", command}, flags, {}, &pid);
+  if (complete)
+    g_child_watch_add_full(G_PRIORITY_DEFAULT, pid, on_launcher_exit, new LaunchCompletion(std::move(complete)),
+                           [](gpointer data) { delete static_cast<LaunchCompletion*>(data); });
 }
 
 /**
@@ -516,9 +538,9 @@ Helper::wait_until_wineserver_is_terminated(const string& prefix_path, const str
   return WineServerWaitResult::TimedOut;
 }
 
-bool Helper::has_running_wine_application(const string& prefix_path, bool include_background)
+// Stop early for a single edit safeguard, or gather a snapshot for the machine list.
+template <typename Visit> static void visit_wine_prefixes(bool include_background, Visit visit)
 {
-  const string expected = "WINEPREFIX=" + prefix_path;
   std::error_code error;
   std::filesystem::directory_iterator entry("/proc", std::filesystem::directory_options::skip_permission_denied, error);
   const std::filesystem::directory_iterator end;
@@ -538,19 +560,39 @@ bool Helper::has_running_wine_application(const string& prefix_path, bool includ
     if (!environment)
       continue;
     string variable;
-    bool matching_prefix = false;
     while (std::getline(environment, variable, '\0'))
     {
-      if (variable == expected)
-      {
-        matching_prefix = true;
-        break;
-      }
+      if (!variable.starts_with("WINEPREFIX="))
+        continue;
+      if ((include_background || !is_wine_background_process(process_path)) && visit(variable.substr(11)))
+        return;
+      break;
     }
-    if (matching_prefix && (include_background || !is_wine_background_process(process_path)))
-      return true;
   }
-  return false;
+}
+
+bool Helper::has_running_wine_application(const string& prefix_path, bool include_background)
+{
+  bool found = false;
+  visit_wine_prefixes(include_background,
+                      [&](const string& path)
+                      {
+                        found = path == prefix_path;
+                        return found;
+                      });
+  return found;
+}
+
+std::set<string> Helper::running_prefixes()
+{
+  std::set<string> result;
+  visit_wine_prefixes(false,
+                      [&](const string& path)
+                      {
+                        result.insert(path);
+                        return false;
+                      });
+  return result;
 }
 
 /**
@@ -750,6 +792,9 @@ string Helper::build_runner_environment(bool prefer_wine64, const string& wine_b
   auto resolve_executable = [](const string& executable)
   {
     const string resolved = executable.find('/') == string::npos ? Glib::find_program_in_path(executable) : executable;
+    if (resolved.empty() && executable == WineServerExecutable)
+      throw std::runtime_error("WineGUI could not find wineserver on PATH.\n"
+                               "Install or repair system Wine so both wine and wineserver are available.");
     if (resolved.empty() || !file_exists(resolved) || access(resolved.c_str(), X_OK) != 0)
       throw std::runtime_error("Could not execute the selected Wine installation: " + executable +
                                "\nInstall or repair this Wine installation, or select another runner.");
@@ -1251,7 +1296,7 @@ string Helper::get_last_wine_updated(const string& prefix_path)
     {
       time_t secsSinceEpoch = strtoul(epoch_time.c_str(), NULL, 0);
       std::stringstream stringStream;
-      stringStream << std::put_time(localtime(&secsSinceEpoch), "%c");
+      stringStream << std::put_time(localtime(&secsSinceEpoch), "%Y-%m-%d %H:%M");
       return stringStream.str();
     }
     else
@@ -1927,6 +1972,17 @@ string Helper::get_image_location(const string& filename)
     {
       return file_path;
     }
+  }
+
+  // An uninstalled build can be started from outside its build directory.
+  std::error_code ec;
+  const auto executable = std::filesystem::read_symlink("/proc/self/exe", ec);
+  if (!ec)
+  {
+    const auto source = executable.parent_path().parent_path().parent_path();
+    const auto local = source / "images" / filename;
+    if (file_exists((source / "src/main_window.cc").string()) && file_exists(local.string()))
+      return local.string();
   }
 
   // Try local path if the images are not installed (yet)

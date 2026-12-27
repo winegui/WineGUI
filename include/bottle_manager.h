@@ -90,7 +90,7 @@ public:
 
   // Signal handlers
   void run_executable(string program, bool is_msi_file);
-  void run_program(string program);
+  void run_program(string program, string key);
   void open_c_drive();
   void reboot();
   void update();

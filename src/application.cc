@@ -14,11 +14,13 @@
 #include "umu_launcher_manager.h"
 #include "wine_runner_manager.h"
 #include "wine_runner_window.h"
+#include <adwaita.h>
 #include <algorithm>
 #include <iostream>
 
 Application::Application() : Gtk::Application("org.melroy.winegui", Gio::Application::Flags::DEFAULT_FLAGS)
 {
+  adw_init();
   Glib::set_application_name("WineGUI");
   // Explicitly set the themed icon used for all top-level windows. Without this GTK
   // relies solely on the desktop-file <-> application-id association to find the icon,
@@ -65,12 +67,7 @@ void Application::on_startup()
   add_action("wine_runners", sigc::mem_fun(*wine_runner_window_, &WineRunnerWindow::show));
   add_action("quit", sigc::mem_fun(*this, &Application::on_action_quit));
   add_action("refresh_view", sigc::bind(sigc::mem_fun(*manager_, &BottleManager::update_config_and_bottles), "", false));
-  add_action("remove_bottle", sigc::bind(sigc::mem_fun(*manager_, &BottleManager::delete_bottle), main_window_));
-  add_action("open_c_drive", sigc::mem_fun(*manager_, &BottleManager::open_c_drive));
-  add_action("open_log_file", sigc::mem_fun(*manager_, &BottleManager::open_log_file));
-  add_action("edit_bottle", sigc::mem_fun(*edit_window_, &BottleEditWindow::show));
-  add_action("clone_bottle", sigc::mem_fun(*clone_window_, &BottleCloneWindow::show));
-  add_action("configure_bottle", sigc::mem_fun(*configure_window_, &BottleConfigureWindow::show));
+
   add_action("about", sigc::mem_fun(*about_dialog_, &AboutDialog::run_dialog));
 
   // Add accelerators
@@ -78,12 +75,12 @@ void Application::on_startup()
   set_accel_for_action("app.wine_runners", "<Ctrl><Alt>W");
   set_accel_for_action("app.quit", "<Ctrl>Q");
   set_accel_for_action("app.refresh_view", "<Ctrl><Alt>R");
-  set_accel_for_action("app.remove_bottle", "<Ctrl>Delete");
-  set_accel_for_action("app.open_c_drive", "<Ctrl>O");
-  set_accel_for_action("app.open_log_file", "<Ctrl>L");
-  set_accel_for_action("app.edit_bottle", "<Ctrl>E");
-  set_accel_for_action("app.clone_bottle", "<Ctrl><Alt>C");
-  set_accel_for_action("app.configure_bottle", "<Ctrl>U");
+  set_accel_for_action("win.remove_bottle", "<Ctrl>Delete");
+  set_accel_for_action("win.open_c_drive", "<Ctrl>O");
+  set_accel_for_action("win.open_log_file", "<Ctrl>L");
+  set_accel_for_action("win.edit_bottle", "<Ctrl>E");
+  set_accel_for_action("win.clone_bottle", "<Ctrl><Alt>C");
+  set_accel_for_action("win.configure_bottle", "<Ctrl>U");
 
   set_accel_for_action("win.new_bottle", "<Ctrl>N");
   set_accel_for_action("win.run", "<Ctrl>R");
@@ -122,17 +119,17 @@ void Application::on_startup()
     }
     {
       auto section = Gio::Menu::create();
-      section->append_item(Gio::MenuItem::create("Edit", "app.edit_bottle"));           // Icon: document-edit
+      section->append_item(Gio::MenuItem::create("Edit", "win.edit_bottle"));           // Icon: document-edit
       section->append_item(Gio::MenuItem::create("Run...", "win.run"));                 // Icon: media-playback-start
-      section->append_item(Gio::MenuItem::create("Remove", "app.remove_bottle"));       // Icon: edit-delete
-      section->append_item(Gio::MenuItem::create("Clone", "app.clone_bottle"));         // Icon: edit-copy
-      section->append_item(Gio::MenuItem::create("Configure", "app.configure_bottle")); // Icon: preferences-other
+      section->append_item(Gio::MenuItem::create("Remove", "win.remove_bottle"));       // Icon: edit-delete
+      section->append_item(Gio::MenuItem::create("Clone", "win.clone_bottle"));         // Icon: edit-copy
+      section->append_item(Gio::MenuItem::create("Configure", "win.configure_bottle")); // Icon: preferences-other
       machine_menu->append_section(section);
     }
     {
       auto section = Gio::Menu::create();
-      section->append_item(Gio::MenuItem::create("Open C Drive", "app.open_c_drive"));   // Icon: drive-harddisk
-      section->append_item(Gio::MenuItem::create("Open Log File", "app.open_log_file")); // Icon: text-x-generic
+      section->append_item(Gio::MenuItem::create("Open C Drive", "win.open_c_drive"));   // Icon: drive-harddisk
+      section->append_item(Gio::MenuItem::create("Open Log File", "win.open_log_file")); // Icon: text-x-generic
       machine_menu->append_section(section);
     }
     menubar->append_submenu("Machine", machine_menu);

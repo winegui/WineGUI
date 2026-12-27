@@ -20,6 +20,8 @@
  */
 #pragma once
 
+#include "general_config_struct.h"
+#include <adwaita.h>
 #include <gtkmm.h>
 
 /**
@@ -36,26 +38,33 @@ public:
   virtual ~PreferencesWindow();
 
   void show();
+  static void apply_color_scheme(ColorScheme scheme);
 
 protected:
   // Child widgets
   Gtk::Box vbox;         /*!< main vertical box */
   Gtk::Box hbox_buttons; /*!< box for buttons */
 
-  Gtk::Label header_preferences_label;             /*!< Preferences header label */
-  Gtk::Label default_wine_location_header;         /*!< Default Wine storage location header */
-  Gtk::Label logging_stderr_header;                /*!< Logging stderr header */
-  Gtk::Label default_wine_machine_header;          /*!< Default Wine machine header */
-  Gtk::Label check_for_updates_header;             /*!< Check for updates header */
-  Gtk::Entry default_folder_entry;                 /*!< Default Wine storage location input field */
-  Gtk::Switch display_default_wine_machine_switch; /*!< Display default Wine machine switch */
-  Gtk::Switch enable_logging_stderr_switch;        /*!< Debug logging switch */
-  Gtk::Switch check_for_updates_switch;            /*!< Check for updates during startup switch */
-  Gtk::Button select_folder_button;                /*!< Select folder button */
-  Gtk::Button save_button;                         /*!< Save button */
-  Gtk::Button cancel_button;                       /*!< Cancel button */
+  // The Adwaita preference groups own their rows.
+  AdwEntryRow* default_folder_entry = nullptr;
+  AdwSwitchRow* display_default_wine_machine_switch = nullptr;
+  AdwSwitchRow* enable_logging_stderr_switch = nullptr;
+  AdwSwitchRow* show_machine_header_switch = nullptr;
+  AdwSwitchRow* large_toolbar_buttons_switch = nullptr;
+  AdwSwitchRow* remember_recent_apps_switch = nullptr;
+  AdwSwitchRow* check_for_updates_switch = nullptr;
+  Gtk::Button select_folder_button; /*!< Select folder button */
+  Gtk::Button save_button;          /*!< Save button */
+  Gtk::Button cancel_button;        /*!< Cancel button */
 
 private:
+  ColorScheme saved_scheme_ = ColorScheme::System;
+  ColorScheme selected_scheme_ = ColorScheme::System;
+  Gtk::ToggleButton system_button{"System"};
+  Gtk::ToggleButton light_button{"Light"};
+  Gtk::ToggleButton dark_button{"Dark"};
+  void add_color_scheme_row(AdwPreferencesGroup* group);
+
   // Signal handlers
   void on_select_folder();
   void on_cancel_button_clicked();

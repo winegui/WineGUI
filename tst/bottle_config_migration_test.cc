@@ -228,3 +228,39 @@ TEST_F(BottleConfigMigrationTest, WriteConfigIncludesVersion) {
   EXPECT_TRUE(keyfile->get_boolean("Logging", "Enabled"));
   EXPECT_EQ(keyfile->get_integer("Logging", "DebugLevel"), 3);
 }
+
+TEST_F(BottleConfigMigrationTest, ShortcutIdentitySurvivesEditingAndRenumbering)
+{
+  CreateVersion2ConfigFile();
+  {
+    std::ofstream file(config_file_path, std::ios::app);
+    file << "\n[Application.0]\nName=First\nDescription=Old\nCommand=notepad\n"
+         << "\n[Application.1]\nName=Second\nDescription=New\nCommand=notepad\n";
+  }
+  auto [config, apps] = BottleConfigFile::read_config_file(test_dir);
+  ASSERT_EQ(apps.size(), 2u);
+  const auto pinned = apps.at(1).id;
+  EXPECT_FALSE(pinned.empty());
+  EXPECT_NE(apps.at(0).id, pinned);
+  EXPECT_EQ(std::get<1>(BottleConfigFile::read_config_file(test_dir)).at(1).id, pinned);
+
+  apps.erase(0);
+  apps.at(1).name = "Edited";
+  apps.at(1).command = "winefile";
+  ASSERT_TRUE(BottleConfigFile::write_config_file(test_dir, config, apps));
+  const auto reloaded = std::get<1>(BottleConfigFile::read_config_file(test_dir));
+  ASSERT_EQ(reloaded.size(), 1u);
+  EXPECT_EQ(reloaded.at(0).id, pinned);
+  EXPECT_EQ(reloaded.at(0).name, "Edited");
+}
+
+TEST_F(BottleConfigMigrationTest, DuplicateShortcutIdsCannotSelectBothRecords)
+{
+  BottleConfigData config;
+  std::map<int, ApplicationData> apps{{0, {"A", "", "notepad", "same"}}, {1, {"B", "", "notepad", "same"}}};
+  ASSERT_TRUE(BottleConfigFile::write_config_file(test_dir, config, apps));
+  auto loaded = std::get<1>(BottleConfigFile::read_config_file(test_dir));
+  ASSERT_EQ(loaded.size(), 2u);
+  EXPECT_NE(loaded.at(0).id, loaded.at(1).id);
+  EXPECT_EQ(std::get<1>(BottleConfigFile::read_config_file(test_dir)).at(1).id, loaded.at(1).id);
+}

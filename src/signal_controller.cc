@@ -118,8 +118,12 @@ void SignalController::dispatch_signals()
   main_window_->open_log_file.connect(sigc::mem_fun(manager_, &BottleManager::open_log_file));
   main_window_->kill_running_processes.connect(sigc::mem_fun(manager_, &BottleManager::kill_processes));
   // App list
-  main_window_->show_add_app_window.connect(sigc::mem_fun(add_app_window_, &AddAppWindow::show));
-  main_window_->show_remove_app_window.connect(sigc::mem_fun(remove_app_window_, &RemoveAppWindow::show));
+  main_window_->show_add_app_window.connect([this]() { add_app_window_.open({}); });
+  main_window_->edit_shortcut.connect(sigc::mem_fun(add_app_window_, &AddAppWindow::open));
+  main_window_->remove_shortcut.connect(sigc::mem_fun(remove_app_window_, &RemoveAppWindow::select_shortcut));
+  main_window_->show_remove_app_window.connect(sigc::mem_fun(remove_app_window_, &RemoveAppWindow::show_filtered));
+  main_window_->export_shortcut.connect([this](const ApplicationData& app, bool desktop)
+                                        { create_shortcut_window_.on_create_clicked(app.name, app.description, app.command, desktop); });
   main_window_->prepare_create_shortcut.connect(sigc::mem_fun(create_shortcut_window_, &CreateShortcutWindow::set_applications));
   main_window_->show_create_shortcut_window.connect(sigc::mem_fun(create_shortcut_window_, &CreateShortcutWindow::show));
 

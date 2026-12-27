@@ -38,7 +38,8 @@ public:
   explicit RemoveAppWindow(Gtk::Window& parent);
   virtual ~RemoveAppWindow();
 
-  void show();
+  void show_filtered(const Glib::ustring& query);
+  void select_shortcut(const std::string& id);
   void set_active_bottle(BottleItem* bottle);
   void reset_active_bottle();
 
@@ -56,6 +57,7 @@ protected:
   Gtk::Button cancel_button;          /*!< cancel button */
 
 private:
+  std::vector<std::string> displayed_ids;
   BottleItem* active_bottle_; /*!< Current active bottle */
 
   // Signal handlers
