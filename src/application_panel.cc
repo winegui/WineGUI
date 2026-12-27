@@ -232,33 +232,32 @@ void MainWindow::add_app_actions(Gtk::Box& parent, Gtk::MenuButton& opener, cons
     option("media-playback-start", "Run", [this, item]() { launch(item); });
   if (is_recent)
   {
+    auto save_and_refresh = [this]()
+    {
+      save_launch_history();
+      // Rebuild after the clicked menu button has finished handling the action.
+      redraw = Glib::signal_idle().connect(
+          [this]()
+          {
+            render_recent();
+            return false;
+          });
+    };
     option("list-remove", "Remove from recent",
-           [this, item]()
+           [this, key = item.key, save_and_refresh]()
            {
-             forget_pending_launches(item.key);
-             launch_times.erase(item.key);
-             std::erase(history, item.key);
-             save_launch_history();
-             redraw = Glib::signal_idle().connect(
-                 [this]()
-                 {
-                   render_recent();
-                   return false;
-                 });
+             forget_pending_launches(key);
+             launch_times.erase(key);
+             std::erase(history, key);
+             save_and_refresh();
            });
     option("edit-clear", "Clear history",
-           [this]()
+           [this, save_and_refresh]()
            {
              forget_pending_launches();
              history.clear();
              launch_times.clear();
-             save_launch_history();
-             redraw = Glib::signal_idle().connect(
-                 [this]()
-                 {
-                   render_recent();
-                   return false;
-                 });
+             save_and_refresh();
            });
   }
   else if (!item.key.empty())

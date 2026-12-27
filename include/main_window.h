@@ -133,7 +133,7 @@ protected:
   Gtk::Box dashboard{Gtk::Orientation::VERTICAL}, overview{Gtk::Orientation::VERTICAL, 14};
   Gtk::Box applications{Gtk::Orientation::VERTICAL}, groups{Gtk::Orientation::VERTICAL}, recent{Gtk::Orientation::VERTICAL};
   Gtk::Box tools{Gtk::Orientation::HORIZONTAL, 6};
-  Gtk::Box recent_section{Gtk::Orientation::VERTICAL, 14};
+  Gtk::Box recent_section{Gtk::Orientation::VERTICAL, 8};
   Gtk::Paned container_paned;
   Gtk::ScrolledWindow center_scroll, apps_scroll;
   Gtk::Box machine_header{Gtk::Orientation::HORIZONTAL, 6};

@@ -323,7 +323,6 @@ void MainWindow::build_dashboard()
   tools.append(*OverflowToolbar::make_button("Open Log", "text-x-generic-symbolic", "win.open_log_file", "View the Wine log"));
 
   heading(recent_section, "Recently launched").add_css_class("title-3");
-  recent_section.set_spacing(8);
   recent.add_css_class("card");
   recent.add_css_class("wg-recent");
   recent.set_overflow(Gtk::Overflow::HIDDEN);
