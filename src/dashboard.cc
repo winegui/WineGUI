@@ -125,7 +125,7 @@ namespace
  .wg-pane button.flat {min-width:20px;min-height:22px;padding:4px;}
  .wg-pane row {padding:0;border-radius:0;}
  .wg-pane row:selected {background-color:alpha(@accent_bg_color,.21);color:@sidebar_fg_color;}
- .wg-pane row:hover:not(:selected), .wg-app:hover {background-color:alpha(currentColor,.06);}
+ .wg-pane row:hover:not(:selected), .wg-recent > .wg-app:hover {background-color:alpha(currentColor,.06);}
  .wg-machine-bar {padding:5px 10px;}
  .wg-machine-toolbar > button.flat, .wg-drawer > button.flat {min-width:42px;padding:7px 10px;}
  .wg-machine-toolbar > button.flat label, .wg-drawer > button.flat label {font-size:0.92em;font-weight:500;}
@@ -144,8 +144,12 @@ namespace
  .wg-disk {border-radius:5px;}
  .wg-disk block {border-radius:0;min-height:16px;}
  .wg-foot {padding:5px 12px;border-top:1px solid alpha(currentColor,.15);font-weight:normal;}
- .wg-app {padding:2px 6px;}
  .wg-app button.flat {padding:3px;}
+ /* Highlight the whole recent row once, including its timestamp and actions. */
+ .wg-recent > label {padding:10px;}
+ .wg-recent > .wg-app {padding:0 10px 0 0;}
+ .wg-recent > .wg-app + .wg-app {border-top:1px solid alpha(currentColor,.12);}
+ .wg-recent > .wg-app > button.flat {padding:9px 3px 9px 12px;background:transparent;}
  /* In Applications, the launch button owns the space up to the pane edge. */
  .wg-pane .wg-app {padding:0 6px 0 0;background-color:transparent;}
  .wg-pane .wg-app > button.flat {margin-left:-1px;padding:5px 3px 5px 7px;border-radius:0 9px 9px 0;}
@@ -320,10 +324,10 @@ void MainWindow::build_dashboard()
 
   heading(recent_section, "Recently launched").add_css_class("title-3");
   recent_section.set_spacing(8);
-  auto& recent_card = box(recent_section, Gtk::Orientation::VERTICAL, 0);
-  recent_card.add_css_class("card");
-  recent.set_margin(10);
-  recent_card.append(recent);
+  recent.add_css_class("card");
+  recent.add_css_class("wg-recent");
+  recent.set_overflow(Gtk::Overflow::HIDDEN);
+  recent_section.append(recent);
   overview.append(recent_section);
 }
 
