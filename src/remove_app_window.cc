@@ -58,7 +58,7 @@ RemoveAppWindow::RemoveAppWindow(Gtk::Window& parent)
   hbox_buttons.append(cancel_button);
   hbox_buttons.append(remove_selected_button);
 
-  auto* hint = Gtk::make_managed<Gtk::Label>("Removing shortcuts leaves the applications installed.");
+  auto* hint = Gtk::make_managed<Gtk::Label>("Remove from WineGUI only. Applications stay installed. Desktop and menu shortcuts are kept.");
   hint->set_wrap(true);
   hint->set_xalign(0);
   vbox.append(*hint);
@@ -85,6 +85,7 @@ RemoveAppWindow::RemoveAppWindow(Gtk::Window& parent)
   cancel_button.signal_clicked().connect(sigc::mem_fun(*this, &RemoveAppWindow::on_cancel_button_clicked));
   remove_selected_button.signal_clicked().connect(sigc::mem_fun(*this, &RemoveAppWindow::on_remove_selected_button_clicked));
   // Hide window instead of destroy
+  signal_hide().connect([this] { edit_target_ = {}; });
   signal_close_request().connect(
       [this]() -> bool
       {
@@ -106,7 +107,7 @@ RemoveAppWindow::~RemoveAppWindow()
  */
 void RemoveAppWindow::show_filtered(const Glib::ustring& query)
 {
-  edit_target_ = active_bottle_ ? active_bottle_->identity() : MachineIdentity{};
+  edit_target_ = active_bottle_ ? PinnedMachine(active_bottle_->identity()) : PinnedMachine{};
   displayed_ids.clear();
   // Clean-up
   auto child = app_list_box.get_first_child();
@@ -181,7 +182,7 @@ void RemoveAppWindow::on_remove_selected_button_clicked()
 
   BottleConfigData config;
   std::map<int, ApplicationData> apps;
-  if (!active_bottle_ || active_bottle_->identity() != edit_target_ || !BottleConfigFile::read_shortcuts(edit_target_, config, apps))
+  if (!active_bottle_ || active_bottle_->identity() != edit_target_.identity() || !BottleConfigFile::read_shortcuts(edit_target_, config, apps))
   {
     error_dialog_.show_message("The original machine is unavailable. No shortcuts were removed.");
     return;

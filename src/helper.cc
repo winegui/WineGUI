@@ -1086,27 +1086,9 @@ std::function<void()> Helper::prepare_machine_removal(const MachineIdentity& tar
   if (!path.is_absolute() || !path.has_filename() || path.filename() == "." || path.filename() == ".." || target.prefix.contains('\0'))
     throw std::runtime_error("Invalid machine folder: " + target.prefix);
 
-  // Pin the entry until the user responds. An inode number alone can be
-  // reused when a backup with the same UUID is restored at the same path.
-  struct PinnedEntry
+  auto verify = [original = PinnedMachine(target, PinnedMachine::Mode::Entry)]
   {
-    explicit PinnedEntry(const fs::path& folder) : fd(open(folder.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC))
-    {
-    }
-    ~PinnedEntry()
-    {
-      if (fd >= 0)
-        close(fd);
-    }
-    PinnedEntry(const PinnedEntry&) = delete;
-    PinnedEntry& operator=(const PinnedEntry&) = delete;
-    int fd;
-  };
-  auto verify = [target, original = std::make_shared<PinnedEntry>(path)]
-  {
-    struct stat pinned{}, current{};
-    if (fstat(original->fd, &pinned) != 0 || lstat(target.prefix.c_str(), &current) != 0 || current.st_dev != pinned.st_dev ||
-        current.st_ino != pinned.st_ino || !is_wine_prefix_initialized(target.prefix) || !BottleConfigFile::matches_machine(target))
+    if (!original.matches() || !is_wine_prefix_initialized(original.identity().prefix))
       throw std::runtime_error("WineGUI could not verify the original machine. Nothing was deleted. Refresh the machine list and try again.");
   };
   verify();

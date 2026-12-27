@@ -19,7 +19,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #pragma once
-#include "app_list_struct.h"
+#include "bottle_config_file.h"
 
 #include <gtkmm.h>
 
@@ -61,7 +61,7 @@ protected:
   Gtk::Button cancel_button;            /*!< cancel button */
 
 private:
-  MachineIdentity edit_target_;
+  PinnedMachine edit_target_;
   std::string editing_id;
   BottleItem* active_bottle_; /*!< Current active bottle */
 

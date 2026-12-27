@@ -66,6 +66,7 @@ AddAppWindow::AddAppWindow(Gtk::Window& parent)
   cancel_button.signal_clicked().connect(sigc::mem_fun(*this, &AddAppWindow::on_cancel_button_clicked));
   save_button.signal_clicked().connect(sigc::mem_fun(*this, &AddAppWindow::on_save_button_clicked));
   // Hide window instead of destroy
+  signal_hide().connect([this] { edit_target_ = {}; });
   signal_close_request().connect(
       [this]() -> bool
       {
@@ -146,7 +147,7 @@ void AddAppWindow::open(ApplicationData app)
 {
   if (!active_bottle_)
     return;
-  edit_target_ = active_bottle_->identity();
+  edit_target_ = PinnedMachine(active_bottle_->identity());
   editing_id = app.id;
   set_title((editing_id.empty() ? "Add Shortcut - " : "Edit Shortcut - ") + active_bottle_->name());
   error_label.set_visible(false);
@@ -231,7 +232,7 @@ void AddAppWindow::on_cancel_button_clicked()
  */
 void AddAppWindow::on_save_button_clicked()
 {
-  if (active_bottle_ && active_bottle_->identity() == edit_target_)
+  if (active_bottle_ && active_bottle_->identity() == edit_target_.identity())
   {
     // Check if all fields are filled-in
     if (name_entry.get_text().empty() || command_entry.get_text().empty())

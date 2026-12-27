@@ -21,6 +21,7 @@
 #include "bottle_config_file.h"
 #include "helper.h"
 #include <algorithm>
+#include <fcntl.h>
 #include <filesystem>
 #include <glibmm.h>
 #include <iostream>
@@ -28,6 +29,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace
 {
@@ -118,6 +121,40 @@ std::string BottleConfigFile::new_id()
   return id;
 }
 
+// A saved inode number alone can be reused after a restore. Pin the entry for
+// deletion, or the directory behind a symlink when editing its configuration.
+struct PinnedMachine::Handle
+{
+  Handle(const std::string& path, Mode mode)
+      : fd(open(path.c_str(), O_PATH | O_CLOEXEC | (mode == Mode::Entry ? O_NOFOLLOW : O_DIRECTORY))),
+        mode(mode)
+  {
+  }
+  ~Handle()
+  {
+    if (fd >= 0)
+      close(fd);
+  }
+  Handle(const Handle&) = delete;
+  Handle& operator=(const Handle&) = delete;
+  int fd;
+  Mode mode;
+};
+
+PinnedMachine::PinnedMachine(const MachineIdentity& target, Mode mode) : target_(target), handle_(std::make_shared<Handle>(target.prefix, mode))
+{
+}
+
+bool PinnedMachine::matches() const
+{
+  struct stat pinned{}, current{};
+  if (!handle_ || fstat(handle_->fd, &pinned) != 0)
+    return false;
+  const int flags = handle_->mode == Mode::Entry ? AT_SYMLINK_NOFOLLOW : 0;
+  return fstatat(AT_FDCWD, target_.prefix.c_str(), &current, flags) == 0 && current.st_dev == pinned.st_dev && current.st_ino == pinned.st_ino &&
+         BottleConfigFile::matches_machine(target_);
+}
+
 // Unlike loading a machine, checking an edit target must never initialise or migrate a file.
 bool BottleConfigFile::matches_machine(const MachineIdentity& target)
 {
@@ -138,19 +175,19 @@ bool BottleConfigFile::matches_machine(const MachineIdentity& target)
 
 // A clone keeps the shortcut IDs. Check the owning machine before reading
 // (which can initialise a missing configuration) and again before saving.
-bool BottleConfigFile::read_shortcuts(const MachineIdentity& target, BottleConfigData& config, std::map<int, ApplicationData>& apps)
+bool BottleConfigFile::read_shortcuts(const PinnedMachine& target, BottleConfigData& config, std::map<int, ApplicationData>& apps)
 {
-  if (!matches_machine(target))
+  if (!target.matches())
     return false;
 
-  std::tie(config, apps) = read_config_file(target.prefix);
-  return config.load_error.empty() && config.library.machine_id == target.machine_id &&
+  std::tie(config, apps) = read_config_file(target.identity().prefix);
+  return config.load_error.empty() && config.library.machine_id == target.identity().machine_id &&
          std::ranges::none_of(apps, [](const auto& app) { return app.second.id.empty(); });
 }
 
-bool BottleConfigFile::write_shortcuts(const MachineIdentity& target, const BottleConfigData& config, const std::map<int, ApplicationData>& apps)
+bool BottleConfigFile::write_shortcuts(const PinnedMachine& target, const BottleConfigData& config, const std::map<int, ApplicationData>& apps)
 {
-  return config.library.machine_id == target.machine_id && matches_machine(target) && write_config_file(target.prefix, config, apps);
+  return config.library.machine_id == target.identity().machine_id && target.matches() && write_config_file(target.identity().prefix, config, apps);
 }
 
 // Change only the favourite list, retaining other settings, comments and shortcut IDs.

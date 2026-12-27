@@ -476,13 +476,43 @@ TEST_F(BottleConfigMigrationTest, RecoverLegacyUnescapedWindowsPathWithoutLosing
   EXPECT_EQ(file->get_string("Extra", "Other"), "preserved");
 }
 
+TEST_F(BottleConfigMigrationTest, ShortcutEditorsRejectRestoredFolderWithSameIds)
+{
+  const auto folder = fs::path(test_dir) / "machine";
+  const auto alias = fs::path(test_dir) / "alias";
+  fs::create_directory(folder);
+  fs::create_directory_symlink(folder, alias);
+  auto config = BottleConfigFile::get_default_config(folder);
+  std::map<int, ApplicationData> apps{{0, {"Editor", "", "notepad.exe", "shared"}}};
+  ASSERT_TRUE(BottleConfigFile::write_config_file(folder, config, apps));
+  const PinnedMachine original({config.library.machine_id, folder});
+  const PinnedMachine linked({config.library.machine_id, alias});
+  ASSERT_TRUE(BottleConfigFile::read_shortcuts(original, config, apps));
+  ASSERT_TRUE(BottleConfigFile::read_shortcuts(linked, config, apps));
+  const auto file = folder / "winegui.ini";
+  const auto backup = Glib::file_get_contents(file);
+  fs::remove_all(folder);
+  fs::create_directory(folder);
+  Glib::file_set_contents(file, backup);
+  apps.at(0).command = "calc.exe";
+  for (const auto& target : {original, linked})
+  {
+    EXPECT_FALSE(BottleConfigFile::write_shortcuts(target, config, apps));
+    EXPECT_FALSE(BottleConfigFile::write_shortcuts(target, config, {}));
+    EXPECT_FALSE(BottleConfigFile::read_shortcuts(target, config, apps));
+  }
+  EXPECT_EQ(Glib::file_get_contents(file), backup);
+  const PinnedMachine reopened({config.library.machine_id, folder});
+  EXPECT_TRUE(BottleConfigFile::write_shortcuts(reopened, config, apps));
+}
+
 TEST_F(BottleConfigMigrationTest, ShortcutEditorsRejectReplacedAndUnrelatedFolders)
 {
   auto original = BottleConfigFile::get_default_config(test_dir);
   original.library.favourites.insert("custom:shared");
   std::map<int, ApplicationData> apps{{0, {"Editor", "", "notepad.exe", "shared"}}};
   ASSERT_TRUE(BottleConfigFile::write_config_file(test_dir, original, apps));
-  const MachineIdentity target{original.library.machine_id, test_dir};
+  const PinnedMachine target({original.library.machine_id, test_dir});
   BottleConfigData loaded;
   ASSERT_TRUE(BottleConfigFile::read_shortcuts(target, loaded, apps));
   auto copy = original;

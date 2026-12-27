@@ -23,6 +23,7 @@
 #include "app_list_struct.h"
 #include <glibmm/keyfile.h>
 #include <map>
+#include <memory>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -46,6 +47,30 @@ struct BottleConfigData
   std::string load_error; // A failed read must never be saved as a complete configuration.
 };
 
+// Keep the original folder alive while a dialog is open, even if its path is reused.
+class PinnedMachine
+{
+public:
+  enum class Mode
+  {
+    Directory,
+    Entry
+  };
+
+  PinnedMachine() = default;
+  explicit PinnedMachine(const MachineIdentity& target, Mode mode = Mode::Directory);
+  bool matches() const;
+  const MachineIdentity& identity() const
+  {
+    return target_;
+  }
+
+private:
+  struct Handle;
+  MachineIdentity target_;
+  std::shared_ptr<Handle> handle_;
+};
+
 /**
  * \class BottleConfigFile
  * \brief Bottle Config file helper methods
@@ -60,8 +85,8 @@ public:
   using MachineOwners = std::map<std::string, std::string>; // UUID to prefix, scoped to one discovery pass
   static std::tuple<BottleConfigData, std::map<int, ApplicationData>> read_config_file(const std::string& prefix_path,
                                                                                        MachineOwners* owners = nullptr);
-  static bool read_shortcuts(const MachineIdentity& target, BottleConfigData& config, std::map<int, ApplicationData>& apps);
-  static bool write_shortcuts(const MachineIdentity& target, const BottleConfigData& config, const std::map<int, ApplicationData>& apps);
+  static bool read_shortcuts(const PinnedMachine& target, BottleConfigData& config, std::map<int, ApplicationData>& apps);
+  static bool write_shortcuts(const PinnedMachine& target, const BottleConfigData& config, const std::map<int, ApplicationData>& apps);
   static bool matches_machine(const MachineIdentity& target);
   static bool write_favourites(const std::string& prefix_path, const MachineLibrary& library);
   static std::string new_id();
