@@ -127,7 +127,8 @@ public:
   static string
   get_runner_entrypoint_description(bool prefer_wine64, const string& wine_bin_path, std::optional<BottleTypes::Bit> bit = std::nullopt);
   static string get_winetricks_location();
-  static string get_wine_version(bool wine_64_bit, const string& prefix_path, const string& wine_bin_path = "");
+  using WineVersionCache = std::map<pair<string, string>, string>;
+  static string get_wine_version(bool wine_64_bit, const string& prefix_path, const string& wine_bin_path = "", WineVersionCache* cache = nullptr);
   static string open_file_from_uri(const string& uri);
   static void create_wine_bottle(
       bool wine_64_bit, const string& prefix_path, BottleTypes::Bit bit, const bool disable_gecko_mono = false, const string& wine_bin_path = "");

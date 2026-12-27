@@ -948,10 +948,11 @@ string Helper::get_winetricks_location()
  * \param[in] wine_64_bit If true use Wine 64-bit binary, false use 32-bit binary
  * \param[in] prefix_path Bottle prefix used to select the system loader
  * \param[in] wine_bin_path The path to the Wine binary directory
+ * \param[in,out] cache Optional successful probes for this enumeration only
  * \throws runtime_error we could not determine Wine version
  * \return Return the wine version
  */
-string Helper::get_wine_version(bool wine_64_bit, const string& prefix_path, const string& wine_bin_path)
+string Helper::get_wine_version(bool wine_64_bit, const string& prefix_path, const string& wine_bin_path, WineVersionCache* cache)
 {
   if (const std::optional<string> proton_root = find_geproton_root(wine_bin_path))
   {
@@ -961,6 +962,11 @@ string Helper::get_wine_version(bool wine_64_bit, const string& prefix_path, con
     return version;
   }
   const auto wine = resolve_wine(wine_64_bit, wine_bin_path, system_bitness(prefix_path, wine_bin_path));
+  if (cache)
+  {
+    if (auto it = cache->find({wine.loader, wine.server}); it != cache->end())
+      return it->second;
+  }
   const auto& [exit_code, output] = exec(runner_environment(wine) + shell_quote(wine.loader) + " --version 2>&1");
   if (exit_code == 0 && !output.empty())
   {
@@ -974,6 +980,8 @@ string Helper::get_wine_version(bool wine_64_bit, const string& prefix_path, con
         string version = results2.at(0); // just only get the version number (eg. 6.0)
         // Remove new lines
         version.erase(std::remove(version.begin(), version.end(), '\n'), version.end());
+        if (cache && !version.empty())
+          cache->emplace(std::make_pair(wine.loader, wine.server), version);
         return version;
       }
       else

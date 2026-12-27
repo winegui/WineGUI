@@ -560,6 +560,54 @@ echo "$0|$WINE|$WINELOADER|$WINESERVER|$WINEARCH|$*" > "$WINEPREFIX/trace"
   }
 };
 
+TEST_F(SplitWineTest, VersionCacheUsesResolvedLoaderAndServer)
+{
+  Helper::WineVersionCache cache;
+  for (const string name : {"first", "second", "third"})
+  {
+    fs::create_directory(test_dir + "/" + name);
+    std::ofstream(test_dir + "/" + name + "/system.reg") << "WINE REGISTRY Version 2\n#arch=win" << (name == "third" ? "64" : "32") << "\n";
+  }
+  write_executable(bin + "/wine32-stable", "#!/bin/sh\necho wine-10.1\n");
+  EXPECT_EQ(Helper::get_wine_version(false, test_dir + "/first", "", &cache), "10.1");
+  write_executable(bin + "/wine32-stable", "#!/bin/sh\necho wine-10.2\n");
+  EXPECT_EQ(Helper::get_wine_version(false, test_dir + "/second", "", &cache), "10.1");
+  EXPECT_EQ(Helper::get_wine_version(true, test_dir + "/third", "", &cache), "10.0");
+
+  Helper::WineVersionCache next_refresh;
+  EXPECT_EQ(Helper::get_wine_version(false, test_dir + "/first", "", &next_refresh), "10.2");
+  // The same loader with a newly available public wineserver is a distinct pair.
+  write_executable(bin + "/wineserver");
+  EXPECT_EQ(Helper::get_wine_version(false, test_dir + "/first", "", &cache), "10.2");
+  EXPECT_EQ(Helper::get_wine_version(true, test_dir + "/third", "", &cache), "10.0");
+}
+
+TEST_F(HelperTest, VersionCacheRetriesFailuresAndSeparatesCustomRunners)
+{
+  Helper::WineVersionCache cache;
+  const auto first = test_dir + "/runner one/bin";
+  const auto second = test_dir + "/runner two/bin";
+  make_runner(first);
+  make_runner(second);
+  EXPECT_THROW(Helper::get_wine_version(false, "", first, &cache), std::runtime_error);
+  EXPECT_TRUE(cache.empty());
+  write_executable(first + "/wine", "#!/bin/sh\necho wine-9.0\n");
+  write_executable(second + "/wine", "#!/bin/sh\necho wine-10.0\n");
+  EXPECT_EQ(Helper::get_wine_version(false, "", first, &cache), "9.0");
+  EXPECT_EQ(Helper::get_wine_version(false, "", second, &cache), "10.0");
+}
+
+TEST_F(HelperTest, VersionCacheLeavesGEProtonDetectionToTheRunnerDirectory)
+{
+  const auto proton = test_dir + "/GE-Proton11-3";
+  make_runner(proton + "/files/bin");
+  write_executable(proton + "/proton");
+  std::ofstream(proton + "/toolmanifest.vdf") << "fake";
+  Helper::WineVersionCache cache;
+  EXPECT_EQ(Helper::get_wine_version(true, "", proton + "/files/bin", &cache), "11-3");
+  EXPECT_TRUE(cache.empty());
+}
+
 TEST_F(SplitWineTest, SelectsMatchingPairForCreationLaunchShortcutsAndWait)
 {
   for (auto bit : {BottleTypes::Bit::win32, BottleTypes::Bit::win64})

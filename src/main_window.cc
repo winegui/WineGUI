@@ -164,6 +164,7 @@ MainWindow::~MainWindow()
  */
 void MainWindow::set_wine_bottles(std::list<BottleItem>& bottles)
 {
+  bundled_app_icons.clear();
   machine_search.set_text("");
   // Clear whole listbox
   auto child = bottles_listbox.get_first_child();
@@ -1024,13 +1025,22 @@ void MainWindow::set_application_list(const BottleItem& machine)
  */
 void MainWindow::add_application(const string& name, const string& description, const string& command, const string& icon, bool is_icon_full_path)
 {
-  Glib::RefPtr<Gdk::Pixbuf> pixbuf;
+  Glib::RefPtr<Gdk::Texture> texture;
+  // External shortcut icons can change independently of the bundled images.
+  if (!is_icon_full_path)
+  {
+    if (auto it = bundled_app_icons.find(icon); it != bundled_app_icons.end())
+      texture = it->second;
+  }
   try
   {
-    if (!is_icon_full_path)
-      pixbuf = Gdk::Pixbuf::create_from_file(Helper::get_image_location("apps/" + icon + ".png"));
-    else
-      pixbuf = Gdk::Pixbuf::create_from_file(icon); // Use icon as full path
+    if (!texture)
+    {
+      const auto path = is_icon_full_path ? icon : Helper::get_image_location("apps/" + icon + ".png");
+      texture = Gdk::Texture::create_for_pixbuf(Gdk::Pixbuf::create_from_file(path));
+      if (!is_icon_full_path && texture)
+        bundled_app_icons.emplace(icon, texture);
+    }
   }
   catch (const Glib::Error& error)
   {
@@ -1038,7 +1048,7 @@ void MainWindow::add_application(const string& name, const string& description, 
     std::cerr << "ERROR: Could not find icon (" << icon << ") for app " << name << ": " << error.what() << std::endl;
   }
 
-  entries.push_back({{name, description, command}, pixbuf ? Gdk::Texture::create_for_pixbuf(pixbuf) : nullptr, "Detected", icon});
+  entries.push_back({{name, description, command}, texture, "Detected", icon});
 }
 
 /**

@@ -167,6 +167,7 @@ protected:
     string group, key;
   };
   std::vector<Entry> entries;
+  std::map<string, Glib::RefPtr<Gdk::Texture>> bundled_app_icons;
   struct AppGroup
   {
     string name;

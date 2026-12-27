@@ -2018,25 +2018,6 @@ string BottleManager::get_deinstall_mono_command()
 }
 
 /**
- * \brief Try to get Wine version
- * \return Wine version
- */
-string BottleManager::get_wine_version(const string& prefix_path, const string& wine_bin_path, bool use_wine64)
-{
-  string wine_version = "?";
-  try
-  {
-    wine_version = Helper::get_wine_version(use_wine64, prefix_path, wine_bin_path);
-  }
-  catch (const std::runtime_error& error)
-  {
-    // Display the problem on the affected machine, without blocking startup.
-    std::cerr << error.what() << std::endl;
-  }
-  return wine_version;
-}
-
-/**
  * \brief Create wine BottleItem objects and add them to a list.
  * \param[in] bottle_dirs  The list of bottle directories
  * \returns Array of Bottle Items
@@ -2044,6 +2025,8 @@ string BottleManager::get_wine_version(const string& prefix_path, const string& 
 std::list<BottleItem> BottleManager::create_wine_bottles(const std::vector<string>& bottle_dirs)
 {
   std::list<BottleItem> bottles;
+  // Re-probe on each refresh so upgrades and replacements are picked up.
+  Helper::WineVersionCache versions;
 
   // Retrieve detailed info for each wine bottle prefix
   for (const string& prefix : bottle_dirs)
@@ -2136,8 +2119,18 @@ std::list<BottleItem> BottleManager::create_wine_bottles(const std::vector<strin
     Glib::ustring wine_bin_path_u(bottle_config.wine_bin_path);
     Glib::ustring description(bottle_config.description);
     Glib::ustring prefix_path(prefix);
-    Glib::ustring wine_version =
-        bottle_config.load_error.empty() ? get_wine_version(prefix, bottle_config.wine_bin_path, bottle_config.use_wine64) : "?";
+    Glib::ustring wine_version = "?";
+    if (bottle_config.load_error.empty())
+    {
+      try
+      {
+        wine_version = Helper::get_wine_version(bottle_config.use_wine64, prefix, bottle_config.wine_bin_path, &versions);
+      }
+      catch (const std::runtime_error& error)
+      {
+        std::cerr << error.what() << std::endl;
+      }
+    }
     // Informational only: whether the system Wine provides a separate wine64 binary. The actual binary
     // selection is driven by the per-bottle use_wine64 opt-in (default: the unified wine binary).
     bool is_bottle_wine64_bit = bottle_config.wine_bin_path.empty() ? is_wine64_bit_ : true;

@@ -153,6 +153,5 @@ private:
   GeneralConfigData load_and_save_general_config();
   bool is_bottle_not_null();
   string get_deinstall_mono_command();
-  static string get_wine_version(const string& prefix_path, const string& wine_bin_path = "", bool use_wine64 = false);
   std::list<BottleItem> create_wine_bottles(const std::vector<string>& bottle_dirs);
 };
