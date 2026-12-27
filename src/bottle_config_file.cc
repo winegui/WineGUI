@@ -97,6 +97,22 @@ bool BottleConfigFile::matches_machine(const MachineIdentity& target)
   }
 }
 
+// A clone keeps the shortcut IDs. Check the owning machine before reading
+// (which can initialise a missing configuration) and again before saving.
+bool BottleConfigFile::read_shortcuts(const MachineIdentity& target, BottleConfigData& config, std::map<int, ApplicationData>& apps)
+{
+  if (!matches_machine(target))
+    return false;
+  std::tie(config, apps) = read_config_file(target.prefix);
+  return config.load_error.empty() && config.library.machine_id == target.machine_id &&
+         std::ranges::none_of(apps, [](const auto& app) { return app.second.id.empty(); });
+}
+
+bool BottleConfigFile::write_shortcuts(const MachineIdentity& target, const BottleConfigData& config, const std::map<int, ApplicationData>& apps)
+{
+  return config.library.machine_id == target.machine_id && matches_machine(target) && write_config_file(target.prefix, config, apps);
+}
+
 // Change only the favourite list, retaining other settings, comments and shortcut IDs.
 bool BottleConfigFile::write_favourites(const std::string& prefix_path, const MachineLibrary& library)
 {

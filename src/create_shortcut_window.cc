@@ -265,7 +265,7 @@ bool CreateShortcutWindow::create_shortcut(const ApplicationData& app, bool to_d
   const auto& [app_name, comment, command, id] = app;
   std::string bottle_name = active_bottle_->name();
 
-  // Sanitized, deterministic file name so re-creating overwrites rather than duplicates
+  // The writer disambiguates shortcuts that share this readable basename.
   std::string basename = "winegui-" + Helper::to_filename_part(bottle_name) + "-" + Helper::to_filename_part(app_name) + ".desktop";
 
   try

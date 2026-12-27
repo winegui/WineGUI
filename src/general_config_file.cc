@@ -23,6 +23,7 @@
 #include <giomm.h>
 #include <glibmm.h>
 #include <iostream>
+#include <type_traits>
 
 /// Meyers Singleton
 GeneralConfigFile::GeneralConfigFile() = default;
@@ -127,30 +128,40 @@ GeneralConfigData GeneralConfigFile::read_config_file()
     {
       auto keyfile = Glib::KeyFile::create();
       keyfile->load_from_file(config_file_path);
-      if (keyfile->has_key("General", "ColorScheme"))
+      // A malformed preference must not reset other settings or rewrite the file.
+      auto read = [&](const char* key, auto& setting)
       {
-        const auto scheme = keyfile->get_string("General", "ColorScheme");
-        if (scheme == "light")
-          general_config.color_scheme = ColorScheme::Light;
-        else if (scheme == "dark")
-          general_config.color_scheme = ColorScheme::Dark;
-      }
-      if (keyfile->has_key("General", "ShowMachineHeader"))
-        general_config.show_machine_header = keyfile->get_boolean("General", "ShowMachineHeader");
-      if (keyfile->has_key("General", "LargeToolbarButtons"))
-        general_config.large_toolbar_buttons = keyfile->get_boolean("General", "LargeToolbarButtons");
-      if (keyfile->has_key("General", "RememberRecentApps"))
-        general_config.remember_recent_apps = keyfile->get_boolean("General", "RememberRecentApps");
-      general_config.default_folder = keyfile->get_string("General", "DefaultFolder");
-      general_config.display_default_wine_machine = keyfile->get_boolean("General", "DisplayDefaultWineMachine");
-      general_config.enable_logging_stderr = keyfile->get_boolean("General", "EnableLoggingStderr");
-      general_config.check_for_updates_startup = keyfile->get_boolean("General", "CheckForUpdatesStartup");
+        try
+        {
+          if (!keyfile->has_key("General", key))
+            return;
+          if constexpr (std::is_same_v<std::decay_t<decltype(setting)>, bool>)
+            setting = keyfile->get_boolean("General", key);
+          else
+            setting = keyfile->get_string("General", key);
+        }
+        catch (const Glib::Error& error)
+        {
+          std::cerr << "Ignoring invalid preference " << key << ": " << error.what() << std::endl;
+        }
+      };
+      std::string scheme;
+      read("ColorScheme", scheme);
+      if (scheme == "light")
+        general_config.color_scheme = ColorScheme::Light;
+      else if (scheme == "dark")
+        general_config.color_scheme = ColorScheme::Dark;
+      read("ShowMachineHeader", general_config.show_machine_header);
+      read("LargeToolbarButtons", general_config.large_toolbar_buttons);
+      read("RememberRecentApps", general_config.remember_recent_apps);
+      read("DefaultFolder", general_config.default_folder);
+      read("DisplayDefaultWineMachine", general_config.display_default_wine_machine);
+      read("EnableLoggingStderr", general_config.enable_logging_stderr);
+      read("CheckForUpdatesStartup", general_config.check_for_updates_startup);
     }
     catch (const Glib::Error& ex)
     {
       std::cerr << "Error: Exception while reading config file: " << ex.what() << std::endl;
-      // Lets write a new config file and return the default values below
-      GeneralConfigFile::write_config_file(general_config);
     }
   }
   return general_config;

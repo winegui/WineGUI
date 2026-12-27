@@ -58,6 +58,8 @@ public:
   static bool
   write_config_file(const std::string& prefix_path, const BottleConfigData& bottle_config, const std::map<int, ApplicationData>& app_list);
   static std::tuple<BottleConfigData, std::map<int, ApplicationData>> read_config_file(const std::string& prefix_path);
+  static bool read_shortcuts(const MachineIdentity& target, BottleConfigData& config, std::map<int, ApplicationData>& apps);
+  static bool write_shortcuts(const MachineIdentity& target, const BottleConfigData& config, const std::map<int, ApplicationData>& apps);
   static bool matches_machine(const MachineIdentity& target);
   static bool write_favourites(const std::string& prefix_path, const MachineLibrary& library);
   static std::string new_id();

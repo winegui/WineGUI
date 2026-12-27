@@ -146,6 +146,7 @@ void AddAppWindow::open(ApplicationData app)
 {
   if (!active_bottle_)
     return;
+  edit_target_ = active_bottle_->identity();
   editing_id = app.id;
   set_title((editing_id.empty() ? "Add Shortcut - " : "Edit Shortcut - ") + active_bottle_->name());
   error_label.set_visible(false);
@@ -230,7 +231,7 @@ void AddAppWindow::on_cancel_button_clicked()
  */
 void AddAppWindow::on_save_button_clicked()
 {
-  if (active_bottle_ != nullptr)
+  if (active_bottle_ && active_bottle_->identity() == edit_target_)
   {
     // Check if all fields are filled-in
     if (name_entry.get_text().empty() || command_entry.get_text().empty())
@@ -241,11 +242,15 @@ void AddAppWindow::on_save_button_clicked()
     }
     else
     {
-      std::string prefix_path = active_bottle_->wine_location();
       // Read existing config data
       BottleConfigData bottle_config;
       std::map<int, ApplicationData> app_list;
-      std::tie(bottle_config, app_list) = BottleConfigFile::read_config_file(prefix_path);
+      if (!BottleConfigFile::read_shortcuts(edit_target_, bottle_config, app_list))
+      {
+        error_label.set_text("The original machine is unavailable. Refresh and reopen the shortcut.");
+        error_label.set_visible(true);
+        return;
+      }
 
       int new_index = (!app_list.empty()) ? std::prev(app_list.end())->first + 1 : 0;
       // Append new app
@@ -272,7 +277,7 @@ void AddAppWindow::on_save_button_clicked()
       app_list[new_index] = new_app;
 
       // Save application to bottle config
-      if (!BottleConfigFile::write_config_file(prefix_path, bottle_config, app_list))
+      if (!BottleConfigFile::write_shortcuts(edit_target_, bottle_config, app_list))
       {
         error_label.set_text("Could not save the machine configuration.");
         error_label.set_visible(true);
@@ -290,7 +295,7 @@ void AddAppWindow::on_save_button_clicked()
   }
   else
   {
-    error_label.set_text("Select a machine before saving the shortcut.");
+    error_label.set_text("The original machine is unavailable. Refresh and reopen the shortcut.");
     error_label.set_visible(true);
   }
 }

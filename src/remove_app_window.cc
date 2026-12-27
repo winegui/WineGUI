@@ -106,6 +106,7 @@ RemoveAppWindow::~RemoveAppWindow()
  */
 void RemoveAppWindow::show_filtered(const Glib::ustring& query)
 {
+  edit_target_ = active_bottle_ ? active_bottle_->identity() : MachineIdentity{};
   displayed_ids.clear();
   // Clean-up
   auto child = app_list_box.get_first_child();
@@ -118,11 +119,13 @@ void RemoveAppWindow::show_filtered(const Glib::ustring& query)
 
   if (active_bottle_ != nullptr)
   {
-    std::string prefix_path = active_bottle_->wine_location();
-    // Read existing config data
     BottleConfigData bottle_config;
     std::map<int, ApplicationData> app_list;
-    std::tie(bottle_config, app_list) = BottleConfigFile::read_config_file(prefix_path);
+    if (!BottleConfigFile::read_shortcuts(edit_target_, bottle_config, app_list))
+    {
+      error_dialog_.show_message("Could not verify the machine and its shortcuts. Refresh and try again.");
+      return;
+    }
     for (const auto& [_, app_data] : app_list)
     {
       if (Glib::ustring(app_data.name + " " + app_data.description).casefold().find(query.casefold()) == Glib::ustring::npos)
@@ -172,45 +175,33 @@ void RemoveAppWindow::on_cancel_button_clicked()
  */
 void RemoveAppWindow::on_remove_selected_button_clicked()
 {
-  if (active_bottle_ != nullptr)
-  {
-    std::string prefix_path = active_bottle_->wine_location();
-    // Read existing config data
-    BottleConfigData bottle_config;
-    std::map<int, ApplicationData> app_list;
-    std::tie(bottle_config, app_list) = BottleConfigFile::read_config_file(prefix_path);
-    std::vector<Gtk::ListBoxRow*> selected_for_removal = app_list_box.get_selected_rows();
-    if (selected_for_removal.size() > 0)
-    {
-      for (const auto& app : selected_for_removal)
-      {
-        const auto& id = displayed_ids.at(app->get_index());
-        std::erase_if(app_list, [&](const auto& pair) { return pair.second.id == id; });
-      }
+  const auto selected = app_list_box.get_selected_rows();
+  if (selected.empty())
+    return;
 
-      // Save application to bottle config
-      if (!BottleConfigFile::write_config_file(prefix_path, bottle_config, app_list))
-      {
-        error_dialog_.show_message("Could not save the machine configuration. The shortcuts were not removed.");
-      }
-      else
-      {
-        // Hide remove application window
-        set_visible(false);
-        // Trigger manager update & UI update
-        config_saved.emit();
-      }
-    }
-    else
-    {
-      error_dialog_.show_message("Select at least one shortcut to remove.");
-    }
-  }
-  else
+  BottleConfigData config;
+  std::map<int, ApplicationData> apps;
+  if (!active_bottle_ || active_bottle_->identity() != edit_target_ || !BottleConfigFile::read_shortcuts(edit_target_, config, apps))
   {
-    error_dialog_.show_message("Select a machine before removing shortcuts.");
-    std::cout << "Error: No current Windows machine is set. Change won't be saved." << std::endl;
+    error_dialog_.show_message("The original machine is unavailable. No shortcuts were removed.");
+    return;
   }
+  for (const auto* row : selected)
+  {
+    const auto& id = displayed_ids.at(row->get_index());
+    if (std::erase_if(apps, [&](const auto& pair) { return pair.second.id == id; }) != 1)
+    {
+      error_dialog_.show_message("The shortcut list changed. Refresh and try again.");
+      return;
+    }
+  }
+  if (!BottleConfigFile::write_shortcuts(edit_target_, config, apps))
+  {
+    error_dialog_.show_message("Could not save the machine configuration. The shortcuts were not removed.");
+    return;
+  }
+  set_visible(false);
+  config_saved.emit();
 }
 
 void RemoveAppWindow::select_shortcut(const std::string& id)

@@ -300,10 +300,10 @@ void BottleManager::install_or_update_winetricks_thread(bool install)
 
 /**
  * \brief Update WineGUI Config and update bottles by reading the Wine Bottles from disk and update GUI
- * \param select_bottle_name If set, try to find the bottle with this name and set it as active bottle (used for newly created bottles)
+ * \param select_folder_name Select a new machine by its unique folder, not its display name.
  * \param is_startup Set to true if this function is called during start-up, otherwise false
  */
-void BottleManager::update_config_and_bottles(const Glib::ustring& select_bottle_name, bool is_startup)
+void BottleManager::update_config_and_bottles(const Glib::ustring& select_folder_name, bool is_startup)
 {
   // Registry files are cached in-memory only for the duration of this enumeration pass, to avoid
   // re-reading the same user.reg/system.reg from disk many times per bottle. Clear the cache at the
@@ -367,8 +367,8 @@ void BottleManager::update_config_and_bottles(const Glib::ustring& select_bottle
 
       // Never restore by index. Inserts, removals and renames all change row positions.
       auto selected = bottles_.end();
-      if (!select_bottle_name.empty())
-        selected = std::ranges::find_if(bottles_, [&](const BottleItem& item) { return item.name() == select_bottle_name; });
+      if (!select_folder_name.empty())
+        selected = std::ranges::find_if(bottles_, [&](const BottleItem& item) { return item.folder_name() == select_folder_name; });
       else if (!previous.prefix.empty())
       {
         selected = std::ranges::find_if(bottles_, [&](const BottleItem& item) { return item.identity() == previous; });

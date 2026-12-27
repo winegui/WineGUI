@@ -88,7 +88,10 @@ DialogWindow::DialogWindow(Gtk::Window& parent, DialogType type, const Glib::ust
   signal_close_request().connect(
       [this]() -> bool
       {
-        set_visible(false);
+        if (type_ == DialogType::QUESTION)
+          on_no_button_clicked();
+        else
+          set_visible(false);
         return true; // stop default destroy
       },
       false);
@@ -187,12 +190,14 @@ void DialogWindow::on_ok_button_clicked()
 
 void DialogWindow::on_yes_button_clicked()
 {
-  close(); // Question dialog will destroy itself
+  set_visible(false);
   signal_response.emit(ResponseType::YES);
+  signal_response.clear(); // Release the one-shot confirmation's captured resources.
 }
 
 void DialogWindow::on_no_button_clicked()
 {
-  close(); // Question dialog will destroy itself
+  set_visible(false);
   signal_response.emit(ResponseType::NO);
+  signal_response.clear(); // Release the one-shot confirmation's captured resources.
 }

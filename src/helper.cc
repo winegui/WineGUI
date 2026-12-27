@@ -1086,19 +1086,33 @@ std::function<void()> Helper::prepare_machine_removal(const MachineIdentity& tar
   if (!path.is_absolute() || !path.has_filename() || path.filename() == "." || path.filename() == ".." || target.prefix.contains('\0'))
     throw std::runtime_error("Invalid machine folder: " + target.prefix);
 
-  auto verify = [target]
+  // Pin the entry until the user responds. An inode number alone can be
+  // reused when a backup with the same UUID is restored at the same path.
+  struct PinnedEntry
   {
-    struct stat entry{};
-    if (lstat(target.prefix.c_str(), &entry) != 0 || (!S_ISDIR(entry.st_mode) && !S_ISLNK(entry.st_mode)) ||
-        !is_wine_prefix_initialized(target.prefix) || !BottleConfigFile::matches_machine(target))
-      throw std::runtime_error("WineGUI could not verify this machine. Refresh the list and check the machine folder before deleting it.");
-    return std::pair{entry.st_dev, entry.st_ino};
+    explicit PinnedEntry(const fs::path& folder) : fd(open(folder.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC))
+    {
+    }
+    ~PinnedEntry()
+    {
+      if (fd >= 0)
+        close(fd);
+    }
+    PinnedEntry(const PinnedEntry&) = delete;
+    PinnedEntry& operator=(const PinnedEntry&) = delete;
+    int fd;
   };
-  const auto original = verify();
-  return [path, original, verify]
+  auto verify = [target, original = std::make_shared<PinnedEntry>(path)]
   {
-    if (verify() != original)
-      throw std::runtime_error("The machine folder was replaced. Nothing was deleted.");
+    struct stat pinned{}, current{};
+    if (fstat(original->fd, &pinned) != 0 || lstat(target.prefix.c_str(), &current) != 0 || current.st_dev != pinned.st_dev ||
+        current.st_ino != pinned.st_ino || !is_wine_prefix_initialized(target.prefix) || !BottleConfigFile::matches_machine(target))
+      throw std::runtime_error("WineGUI could not verify the original machine. Nothing was deleted. Refresh the machine list and try again.");
+  };
+  verify();
+  return [path, verify]
+  {
+    verify();
 
     // Remove drive mappings as links, never their targets.
     std::error_code error;
@@ -2378,6 +2392,28 @@ string Helper::build_desktop_exec_line(bool wine_64_bit,
   return desktop_command;
 }
 
+// Only update a launcher belonging to this machine and application. The
+// display name alone is ambiguous after filename sanitisation.
+static bool same_launcher(const string& path, const string& prefix, const string& id, const Glib::KeyFile& entry)
+{
+  try
+  {
+    auto existing = Glib::KeyFile::create();
+    existing->load_from_file(path);
+    if (!existing->get_boolean("Desktop Entry", "X-WineGUI-Managed") ||
+        existing->get_string("Desktop Entry", "X-WineGUI-BottlePath").raw() != prefix ||
+        existing->get_string("Desktop Entry", "X-WineGUI-ApplicationId").raw() != id)
+      return false;
+    return !id.empty() || (existing->get_string("Desktop Entry", "Name") == entry.get_string("Desktop Entry", "Name") &&
+                           existing->get_string("Desktop Entry", "X-WineGUI-ApplicationCommand") ==
+                               entry.get_string("Desktop Entry", "X-WineGUI-ApplicationCommand"));
+  }
+  catch (const Glib::Error&)
+  {
+    return false;
+  }
+}
+
 /**
  * \brief Create a freedesktop `.desktop` shortcut file on disk (eg. in the applications menu or on the desktop)
  * \param[in] target_dir Directory the `.desktop` file is written to (created if it doesn't exist)
@@ -2442,7 +2478,18 @@ bool Helper::create_desktop_file(const string& target_dir,
     desktop_entry->set_string("Desktop Entry", "Exec", exec_line);
     // An explicit empty ID marks a non-custom app. Only older exports omit this key.
     if (!bottle_path.empty() && !application_command.empty())
+    {
       desktop_entry->set_string("Desktop Entry", "X-WineGUI-ApplicationId", application_id);
+      namespace fs = std::filesystem;
+      const auto base = fs::path(file_path).replace_extension().string();
+      for (unsigned index = 2;; ++index)
+      {
+        const auto status = fs::symlink_status(file_path);
+        if (!fs::exists(status) || (fs::is_regular_file(status) && same_launcher(file_path, bottle_path, application_id, *desktop_entry)))
+          break;
+        file_path = base + "-" + std::to_string(index) + ".desktop";
+      }
+    }
     Helper::write_file(file_path, desktop_entry->to_data());
   }
   catch (const Glib::Error& error)
@@ -2647,13 +2694,10 @@ vector<string> Helper::refresh_managed_shortcuts(const string& old_bottle_name,
 
         const string app_name = keyfile->get_string("Desktop Entry", "Name");
         const string new_filename = "winegui-" + to_filename_part(bottle_config.name) + "-" + to_filename_part(app_name) + ".desktop";
-        const string new_path = Glib::build_filename(directory, new_filename);
-        if (new_path != path && file_exists(new_path))
-        {
-          unlink(temporary_path.c_str());
-          failures.push_back(path);
-          continue;
-        }
+        string new_path = Glib::build_filename(directory, new_filename);
+        // Keep a disambiguated filename when another launcher owns the preferred one.
+        if (new_path != path && std::filesystem::exists(std::filesystem::symlink_status(new_path)))
+          new_path = path;
         if (rename(temporary_path.c_str(), new_path.c_str()) != 0)
           throw std::runtime_error("Could not replace shortcut: " + path);
         if (new_path != path)

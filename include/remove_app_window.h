@@ -20,6 +20,7 @@
  */
 #pragma once
 
+#include "app_list_struct.h"
 #include "dialog_window.h"
 
 #include <gtkmm.h>
@@ -59,6 +60,7 @@ protected:
 private:
   DialogWindow error_dialog_{*this, DialogWindow::DialogType::ERROR};
 
+  MachineIdentity edit_target_;
   std::vector<std::string> displayed_ids;
   BottleItem* active_bottle_; /*!< Current active bottle */
 

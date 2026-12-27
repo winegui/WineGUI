@@ -61,6 +61,7 @@ protected:
   Gtk::Button cancel_button;            /*!< cancel button */
 
 private:
+  MachineIdentity edit_target_;
   std::string editing_id;
   BottleItem* active_bottle_; /*!< Current active bottle */
 

@@ -393,11 +393,8 @@ void SignalController::on_bottle_cloned()
 {
   this->cleanup_bottle_manager_thread();
 
-  // Inform the clone window, returns newly cloned bottle name
-  Glib::ustring new_cloned_bottle_name = clone_window_.on_bottle_cloned();
-
-  // Update bottle list and select the cloned bottle
-  manager_.update_config_and_bottles(new_cloned_bottle_name, false);
+  const auto folder = clone_window_.on_bottle_cloned();
+  manager_.update_config_and_bottles(folder, false);
 }
 
 /**

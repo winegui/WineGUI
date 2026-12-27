@@ -2062,6 +2062,45 @@ TEST_F(HelperTest, ConfirmationRejectsReplacedFoldersEvenWithACopiedMachineId)
   EXPECT_TRUE(fs::exists(test_dir + "/Original/winegui.ini"));
 }
 
+TEST_F(HelperTest, PendingDeletionPinsDirectoryUntilConfirmationEnds)
+{
+  const auto target = create_test_machine(test_dir + "/Machine");
+  const auto backup = test_dir + "/Backup";
+  fs::copy(target.prefix, backup, fs::copy_options::recursive);
+  auto remove = Helper::prepare_machine_removal(target);
+  fs::remove_all(target.prefix);
+  fs::copy(backup, target.prefix, fs::copy_options::recursive);
+  std::ofstream(target.prefix + "/restored") << "keep me";
+  EXPECT_THROW(remove(), std::runtime_error);
+  EXPECT_EQ(Glib::file_get_contents(target.prefix + "/restored"), "keep me");
+}
+
+TEST_F(HelperTest, ExportDistinguishesSanitisedNameCollisionsAndPreservesBothOnRefresh)
+{
+  const auto dir = Glib::build_filename(Glib::get_user_data_dir(), "applications");
+  const std::string file = "winegui-office-editor.desktop";
+  const auto prefix = test_dir + "/Office";
+  BottleConfigData config;
+  config.name = "Office";
+  std::map<int, ApplicationData> apps{{0, {"Editor", "", "notepad", "one"}}, {1, {"Editor!", "", "regedit", "two"}}};
+  for (int pass = 0; pass < 2; ++pass)
+  {
+    for (const auto& [_, app] : apps)
+      ASSERT_TRUE(Helper::create_desktop_file(dir, file, app.name, "", "initial", "", config.name, false, prefix, app.command, app.id));
+  }
+  EXPECT_TRUE(Helper::refresh_managed_shortcuts(config.name, prefix, config, apps, prefix, true).empty());
+  auto entry = Glib::KeyFile::create();
+  for (const auto& [index, app] : apps)
+  {
+    const auto path = dir + "/" + (index == 0 ? file : "winegui-office-editor-2.desktop");
+    ASSERT_TRUE(entry->load_from_file(path));
+    EXPECT_EQ(entry->get_string("Desktop Entry", "X-WineGUI-ApplicationId"), app.id);
+    EXPECT_EQ(entry->get_string("Desktop Entry", "Exec").raw(), Helper::build_desktop_exec_line(false, prefix, "", app.command));
+    fs::remove(path);
+  }
+  EXPECT_FALSE(fs::exists(dir + "/winegui-office-editor-3.desktop"));
+}
+
 TEST_F(HelperTest, ConfirmationRejectsChangedOrUnreadableConfiguration)
 {
   const auto target = create_test_machine(test_dir + "/Machine");

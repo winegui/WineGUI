@@ -473,3 +473,28 @@ TEST_F(BottleConfigMigrationTest, RecoverLegacyUnescapedWindowsPathWithoutLosing
   EXPECT_EQ(file->get_string("EnvironmentVariables", "GAME"), R"(C:\Games\Example)");
   EXPECT_EQ(file->get_string("Extra", "Other"), "preserved");
 }
+
+TEST_F(BottleConfigMigrationTest, ShortcutEditorsRejectReplacedAndUnrelatedFolders)
+{
+  auto original = BottleConfigFile::get_default_config(test_dir);
+  original.library.favourites.insert("custom:shared");
+  std::map<int, ApplicationData> apps{{0, {"Editor", "", "notepad.exe", "shared"}}};
+  ASSERT_TRUE(BottleConfigFile::write_config_file(test_dir, original, apps));
+  const MachineIdentity target{original.library.machine_id, test_dir};
+  BottleConfigData loaded;
+  ASSERT_TRUE(BottleConfigFile::read_shortcuts(target, loaded, apps));
+  auto copy = original;
+  copy.library.machine_id = BottleConfigFile::new_id();
+  ASSERT_TRUE(BottleConfigFile::write_config_file(test_dir, copy, apps));
+  const auto before = Glib::file_get_contents(config_file_path);
+  apps.at(0).command = "regedit.exe";
+  EXPECT_FALSE(BottleConfigFile::write_shortcuts(target, loaded, apps));
+  EXPECT_FALSE(BottleConfigFile::write_shortcuts(target, loaded, {}));
+  EXPECT_FALSE(BottleConfigFile::read_shortcuts(target, loaded, apps));
+  EXPECT_EQ(Glib::file_get_contents(config_file_path), before);
+
+  fs::remove(config_file_path);
+  EXPECT_FALSE(BottleConfigFile::read_shortcuts(target, loaded, apps));
+  EXPECT_FALSE(BottleConfigFile::write_shortcuts(target, original, apps));
+  EXPECT_FALSE(fs::exists(config_file_path));
+}
