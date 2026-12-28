@@ -14,7 +14,8 @@ stages:
   stage: build
   resource_group: heavy-build
   rules:
-    - if: $CI_PROJECT_NAMESPACE == "melroy" && $CI_COMMIT_TAG
+    - &release_deb
+      if: $CI_PROJECT_NAMESPACE == "melroy" && $CI_COMMIT_TAG
       variables:
         WINEGUI_APT_ENABLED: "ON"
   script:
@@ -82,6 +83,10 @@ build:forky:
 build:noble:
   image: registry.melroy.org/melroy/docker-images/gtk-cmake-ninja:noble
   <<: *build_definition
+  # Catch compatibility regressions against the oldest supported glibmm before tagging.
+  rules:
+    - *release_deb
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
 # Plucky (ubuntu)
 build:plucky:

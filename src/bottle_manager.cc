@@ -376,7 +376,7 @@ void BottleManager::update_config_and_bottles(const Glib::ustring& select_prefix
       // Never restore by index. Inserts, removals and renames all change row positions.
       auto selected = bottles_.end();
       if (!select_prefix.empty())
-        selected = std::ranges::find_if(bottles_, [&](const BottleItem& item) { return item.wine_location() == select_prefix.raw(); });
+        selected = std::ranges::find_if(bottles_, [&](const BottleItem& item) { return item.wine_location().raw() == select_prefix.raw(); });
       else if (!previous.prefix.empty())
       {
         selected = std::ranges::find_if(bottles_, [&](const BottleItem& item) { return item.identity() == previous; });
