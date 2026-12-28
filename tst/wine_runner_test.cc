@@ -368,19 +368,20 @@ TEST_F(WineRunnerTest, GetInstalledRunnersMissingDir)
   EXPECT_TRUE(WineRunnerManager::get_installed_runners(test_dir + "/does-not-exist").empty());
 }
 
-// Test is_runner_used_by_bottle function
-
-TEST_F(WineRunnerTest, IsRunnerUsedByBottle)
+TEST_F(WineRunnerTest, MachinesUsingRunner)
 {
   WineRunner::InstalledRunner runner;
   runner.name = "wine-11.13-amd64";
   runner.runner_dir = test_dir + "/runners/wine-11.13-amd64";
   runner.bin_dir = runner.runner_dir + "/bin";
 
-  EXPECT_TRUE(WineRunnerManager::is_runner_used_by_bottle(runner, {runner.bin_dir}));
-  EXPECT_TRUE(WineRunnerManager::is_runner_used_by_bottle(runner, {"", runner.bin_dir + "/"}));
-  EXPECT_FALSE(WineRunnerManager::is_runner_used_by_bottle(runner, {"", "/usr/bin", test_dir + "/runners/wine-11.13-amd64-wow64/bin"}));
-  EXPECT_FALSE(WineRunnerManager::is_runner_used_by_bottle(runner, {}));
+  std::vector<WineRunner::MachineRunner> machines{{"System", ""}, {"Other", "/usr/bin"}, {"Similar", runner.runner_dir + "-wow64/bin"}};
+  EXPECT_TRUE(WineRunnerManager::machines_using_runner(runner, machines).empty());
+  machines.push_back({"Game & Tools", runner.bin_dir});
+  EXPECT_EQ(WineRunnerManager::machines_using_runner(runner, machines), std::vector<std::string>{"Game & Tools"});
+  machines.push_back({"Game & Tools", runner.bin_dir + "/"});
+  machines.push_back({"Editor", runner.runner_dir});
+  EXPECT_EQ(WineRunnerManager::machines_using_runner(runner, machines), (std::vector<std::string>{"Game & Tools", "Game & Tools", "Editor"}));
 }
 
 // Test remove_runner function (path safety guards around a recursive delete)

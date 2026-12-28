@@ -21,6 +21,7 @@
 #include "wine_runner_window.h"
 #include "window_keys.h"
 
+#include "runner_removal_dialog.h"
 #include "wine_runner_manager.h"
 
 #include <algorithm>
@@ -95,13 +96,9 @@ void WineRunnerWindow::show_for(Gtk::Window* parent)
   start_fetch_for_visible_page();
 }
 
-/**
- * \brief Set the provider of all bottle wine binary paths (used to warn when removing a runner that is still in use)
- * \param[in] provider Callable returning the wine binary paths of all bottles
- */
-void WineRunnerWindow::set_bottle_wine_bin_paths_provider(const std::function<std::vector<std::string>()>& provider)
+void WineRunnerWindow::set_machine_provider(const std::function<std::vector<WineRunner::MachineRunner>()>& provider)
 {
-  bottle_wine_bin_paths_provider_ = provider;
+  machine_provider_ = provider;
 }
 
 /*************************************************************
@@ -273,6 +270,7 @@ void WineRunnerWindow::refresh_installed_list()
     label_vbox->set_hexpand(true);
 
     auto* remove_button = Gtk::make_managed<Gtk::Button>("Remove");
+    remove_button->add_css_class("destructive-action");
     remove_button->set_valign(Gtk::Align::CENTER);
     remove_button->signal_clicked().connect(sigc::bind(sigc::mem_fun(*this, &WineRunnerWindow::on_remove_clicked), runner));
 
@@ -537,12 +535,8 @@ void WineRunnerWindow::on_remove_clicked(const WineRunner::InstalledRunner& runn
     show_info_message("Another Wine runner operation is still running. Please, try again later.");
     return;
   }
-  Glib::ustring message = "Remove <b>" + Glib::Markup::escape_text(runner.display_name) + "</b> from this computer?";
-  const auto bottle_paths = bottle_wine_bin_paths_provider_ ? bottle_wine_bin_paths_provider_() : std::vector<std::string>();
-  if (WineRunnerManager::is_runner_used_by_bottle(runner, bottle_paths))
-    message += "\n\nMachines using this runner will stop working until you select another runner in Edit Machine.";
-  DialogWindow* dialog = Gtk::manage(new DialogWindow(*this, DialogWindow::DialogType::QUESTION, message, true));
-  dialog->set_destructive_action("Remove Runner");
+  const auto names = machine_provider_ ? WineRunnerManager::machines_using_runner(runner, machine_provider_()) : std::vector<std::string>{};
+  auto* dialog = Gtk::make_managed<RunnerRemovalDialog>(*this, runner.display_name, names);
   dialog->signal_response.connect(
       [this, runner](DialogWindow::ResponseType response)
       {

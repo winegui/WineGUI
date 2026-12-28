@@ -947,18 +947,14 @@ const Glib::ustring& BottleManager::get_error_message() const
   return error_message_;
 }
 
-/**
- * \brief Get the wine binary paths of all bottles (used for the Wine runner in-use check).
- * Call from the GUI thread only.
- * \return List of wine binary paths (may contain empty strings for system-Wine bottles)
- */
-std::vector<string> BottleManager::get_bottle_wine_bin_paths() const
+// Snapshot the current machines on the GUI thread when removal is requested.
+std::vector<WineRunner::MachineRunner> BottleManager::get_machine_runners() const
 {
-  std::vector<string> wine_bin_paths;
-  wine_bin_paths.reserve(bottles_.size());
-  std::transform(bottles_.begin(), bottles_.end(), std::back_inserter(wine_bin_paths),
-                 [](const BottleItem& bottle) { return bottle.wine_bin_path(); });
-  return wine_bin_paths;
+  std::vector<WineRunner::MachineRunner> machines;
+  machines.reserve(bottles_.size());
+  for (const auto& bottle : bottles_)
+    machines.push_back({bottle.name().empty() ? bottle.folder_name().raw() : bottle.name().raw(), bottle.wine_bin_path()});
+  return machines;
 }
 
 /**

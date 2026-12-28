@@ -662,23 +662,20 @@ void WineRunnerManager::remove_runner(const WineRunner::InstalledRunner& runner,
   invalidate_wine_version_cache();
 }
 
-/**
- * \brief Check whether any bottle still uses the given runner (via its stored wine binary path)
- * \param[in] runner Installed runner
- * \param[in] bottle_wine_bin_paths Wine binary paths of all bottles
- * \return True when at least one bottle points into the runner directory
- */
-bool WineRunnerManager::is_runner_used_by_bottle(const WineRunner::InstalledRunner& runner, const std::vector<std::string>& bottle_wine_bin_paths)
+std::vector<std::string> WineRunnerManager::machines_using_runner(const WineRunner::InstalledRunner& runner,
+                                                                  const std::vector<WineRunner::MachineRunner>& machines)
 {
-  std::string runner_dir = normalize_path(runner.runner_dir);
-  return std::any_of(bottle_wine_bin_paths.begin(), bottle_wine_bin_paths.end(),
-                     [&runner_dir](const std::string& bottle_path)
-                     {
-                       if (bottle_path.empty())
-                         return false;
-                       std::string normalized_bottle_path = normalize_path(bottle_path);
-                       return normalized_bottle_path == runner_dir || normalized_bottle_path.starts_with(runner_dir + G_DIR_SEPARATOR_S);
-                     });
+  const auto directory = normalize_path(runner.runner_dir);
+  std::vector<std::string> names;
+  for (const auto& machine : machines)
+  {
+    if (machine.bin_path.empty())
+      continue;
+    const auto path = normalize_path(machine.bin_path);
+    if (path == directory || path.starts_with(directory + G_DIR_SEPARATOR_S))
+      names.push_back(machine.name);
+  }
+  return names;
 }
 
 /**

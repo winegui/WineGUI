@@ -125,6 +125,7 @@ set(HEADERS
   include/wine_runner_manager.h
   include/wine_runner_install_task.h
   include/wine_runner_window.h
+  include/runner_removal_dialog.h
   include/umu_launcher_manager.h
 )
 

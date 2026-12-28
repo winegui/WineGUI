@@ -29,6 +29,7 @@
 
 #include "bottle_types.h"
 #include "general_config_struct.h"
+#include "wine_runner_types.h"
 
 using std::string;
 
@@ -94,7 +95,7 @@ public:
   void delete_bottle(Gtk::Window* parent);
   void set_active_bottle(BottleItem* bottle);
   const Glib::ustring& get_error_message() const;
-  std::vector<string> get_bottle_wine_bin_paths() const;
+  std::vector<WineRunner::MachineRunner> get_machine_runners() const;
 
   // Signal handlers
   void run_executable(string program, bool is_msi_file);

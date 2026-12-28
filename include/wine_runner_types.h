@@ -25,6 +25,12 @@
 
 namespace WineRunner
 {
+  struct MachineRunner
+  {
+    std::string name;
+    std::string bin_path;
+  };
+
   /**
    * \enum SourceId
    * \brief Supported providers of precompiled Wine runner builds

@@ -185,8 +185,7 @@ void SignalController::dispatch_signals()
   // Open the runner window from the edit window & the new bottle assistant (transient for those modal windows)
   edit_window_.manage_runners.connect(sigc::mem_fun(wine_runner_window_, &WineRunnerWindow::show_for));
   main_window_->show_wine_runner_window.connect(sigc::mem_fun(wine_runner_window_, &WineRunnerWindow::show_for));
-  // Provide the bottle wine binary paths for the runner in-use check (before removal)
-  wine_runner_window_.set_bottle_wine_bin_paths_provider([this]() { return manager_.get_bottle_wine_bin_paths(); });
+  wine_runner_window_.set_machine_provider([this]() { return manager_.get_machine_runners(); });
   // When the set of installed runners changed: refresh the runner selections in the edit window & assistant,
   // and refresh the bottles (so runner display names & wine versions update)
   wine_runner_window_.runners_changed.connect(sigc::mem_fun(edit_window_, &BottleEditWindow::refresh_wine_runner_list));

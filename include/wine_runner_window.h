@@ -45,7 +45,7 @@ public:
 
   void show();
   void show_for(Gtk::Window* parent);
-  void set_bottle_wine_bin_paths_provider(const std::function<std::vector<std::string>()>& provider);
+  void set_machine_provider(const std::function<std::vector<WineRunner::MachineRunner>()>& provider);
 
 protected:
   // Child widgets
@@ -86,15 +86,15 @@ private:
     bool catch_all = false; /*!< True for the page that collects every variant of the source without a dedicated page */
   };
 
-  Gtk::Window& default_parent_;                                              /*!< Main window (default transient parent) */
-  std::vector<std::unique_ptr<SourcePage>> source_pages_;                    /*!< The downloadable-variant pages */
-  WineRunnerInstallTask task_;                                               /*!< Async worker for fetch/install/remove operations */
-  BusyDialog busy_dialog_;                                                   /*!< Busy dialog with progress bar during install/removal */
-  DialogWindow error_dialog_;                                                /*!< Error dialog */
-  DialogWindow info_dialog_;                                                 /*!< Info dialog */
-  std::function<std::vector<std::string>()> bottle_wine_bin_paths_provider_; /*!< Provides the wine bin paths of all bottles (for in-use checks) */
-  WineRunner::InstallPhase last_phase_ = WineRunner::InstallPhase::Idle;     /*!< Last seen install phase (to limit label updates) */
-  Glib::ustring installing_display_name_;                                    /*!< Display name of the runner being installed */
+  Gtk::Window& default_parent_;                           /*!< Main window (default transient parent) */
+  std::vector<std::unique_ptr<SourcePage>> source_pages_; /*!< The downloadable-variant pages */
+  WineRunnerInstallTask task_;                            /*!< Async worker for fetch/install/remove operations */
+  BusyDialog busy_dialog_;                                /*!< Busy dialog with progress bar during install/removal */
+  DialogWindow error_dialog_;                             /*!< Error dialog */
+  DialogWindow info_dialog_;                              /*!< Info dialog */
+  std::function<std::vector<WineRunner::MachineRunner>()> machine_provider_;
+  WineRunner::InstallPhase last_phase_ = WineRunner::InstallPhase::Idle; /*!< Last seen install phase (to limit label updates) */
+  Glib::ustring installing_display_name_;                                /*!< Display name of the runner being installed */
 
   // Signal handlers
   void on_page_changed();

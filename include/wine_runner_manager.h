@@ -63,7 +63,8 @@ public:
   // -- Removal (throws std::runtime_error on failure or on a path-safety violation)
   static void remove_runner(const WineRunner::InstalledRunner& runner);
   static void remove_runner(const WineRunner::InstalledRunner& runner, const std::string& runners_base_dir);
-  static bool is_runner_used_by_bottle(const WineRunner::InstalledRunner& runner, const std::vector<std::string>& bottle_wine_bin_paths);
+  static std::vector<std::string> machines_using_runner(const WineRunner::InstalledRunner& runner,
+                                                        const std::vector<WineRunner::MachineRunner>& machines);
 
   // -- Pure helpers, public for unit testing
   static std::vector<WineRunner::Release> parse_github_releases_json(WineRunner::SourceId source_id, const std::string& json_body);
