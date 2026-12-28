@@ -19,6 +19,18 @@
   <url type="homepage">https://winegui.melroy.org</url>
   <url type="bugtracker">https://github.com/winegui/WineGUI/issues</url>
   <releases>
+    <release version="5.1.0" date="2026-12-28">
+      <description>
+        <ul>
+          <li>Choose a storage folder for each new machine and see the available space without changing your default location.</li>
+          <li>Keep clones alongside machines stored in custom folders. After reconnecting a drive, choose View → Refresh to show its machines again.</li>
+          <li>Set an optional CPU core limit when creating a machine.</li>
+          <li>See which machines in the current list use a Wine runner before removing it.</li>
+          <li>Keep overlay scrollbars clear of machine status labels and prevent them from widening on hover.</li>
+          <li>Identify menu and desktop shortcut destinations by their new icons.</li>
+        </ul>
+      </description>
+    </release>
     <release version="5.0.0" date="2026-12-27">
       <description>
         <ul>
