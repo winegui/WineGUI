@@ -146,30 +146,28 @@ void CreateShortcutWindow::populate_list()
     row_box->set_margin(6);
     row_box->append(make_shortcut_label(app));
 
-    auto* menu_button = Gtk::make_managed<Gtk::Button>("To Menu");
-    menu_button->set_tooltip_text("Add a shortcut to your applications menu");
-    menu_button->set_valign(Gtk::Align::CENTER);
-
-    auto* desktop_button = Gtk::make_managed<Gtk::Button>("To Desktop");
-    desktop_button->set_tooltip_text("Add a shortcut to your desktop");
-    desktop_button->set_valign(Gtk::Align::CENTER);
-
-    menu_button->signal_clicked().connect(
-        [this, app, menu_button]()
-        {
-          if (on_create_clicked(app, false))
-            menu_button->set_label("Added ✓");
-        });
-
-    desktop_button->signal_clicked().connect(
-        [this, app, desktop_button]()
-        {
-          if (on_create_clicked(app, true))
-            desktop_button->set_label("Added ✓");
-        });
-
-    row_box->append(*menu_button);
-    row_box->append(*desktop_button);
+    auto add_button = [this, &app, row_box](const char* title, const char* icon, const char* tooltip, bool desktop)
+    {
+      auto* button = Gtk::make_managed<Gtk::Button>();
+      auto* content = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
+      auto* image = Gtk::make_managed<Gtk::Image>();
+      auto* label = Gtk::make_managed<Gtk::Label>(title);
+      image->set_from_icon_name(icon);
+      content->append(*image);
+      content->append(*label);
+      button->set_child(*content);
+      button->set_tooltip_text(tooltip);
+      button->set_valign(Gtk::Align::CENTER);
+      button->signal_clicked().connect(
+          [this, app, desktop, label]()
+          {
+            if (on_create_clicked(app, desktop))
+              label->set_text("Added ✓");
+          });
+      row_box->append(*button);
+    };
+    add_button("To Menu", "view-app-grid-symbolic", "Add a shortcut to your applications menu", false);
+    add_button("To Desktop", "video-display-symbolic", "Add a shortcut to your desktop", true);
     app_list_box.append(*row_box);
   }
 }
