@@ -64,6 +64,7 @@ The official DEB also enables the WineGUI repository on supported releases. Afte
 - **Graphical user-interface** on top of [Wine](https://www.winehq.org/)
 - Creating a new machine using an **easy step-by-step wizard**
 - **Download & switch Wine versions** with a single click (Vanilla, Staging, Staging-TkG, Wine-Proton, and GE-Proton), selectable per machine
+- **Storage location** lets you choose a parent folder for a new machine without changing Preferences. Clones of custom machines stay alongside the original. After reconnecting a drive, choose **View → Refresh**.
 - **Application list** per machine (with _search feature_ and _add shortcuts_ to desktop or your menu)
 - **Favourites** travel with the machine in `winegui.ini`. Clones inherit favourites and start with their own local launch history.
 - Editing, removing and cloning Windows machines _in a breeze_

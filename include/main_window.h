@@ -54,7 +54,7 @@ class MainWindow : public Gtk::ApplicationWindow
 {
 public:
   // Signals
-  sigc::signal<void(const Glib::ustring&)> finished_new_bottle; /*!< Finished signal after the bottle is created, with the new bottle name */
+  sigc::signal<void(const Glib::ustring&)> finished_new_bottle; /*!< Finished signal after the bottle is created, with the new machine path */
   sigc::signal<void(BottleItem*)> active_bottle;                /*!< Set the active bottle in manager, based on the selected bottle */
   sigc::signal<void()> show_edit_window;                        /*!< show Edit window signal */
   sigc::signal<void()> show_clone_window;                       /*!< show Clone window signal */

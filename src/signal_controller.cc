@@ -302,7 +302,7 @@ void SignalController::on_new_bottle(const NewBottleStruct& new_bottle_struct)
     thread_bottle_manager_ = std::make_unique<std::thread>(
         [this, new_bottle_struct]
         {
-          manager_.new_bottle(this, new_bottle_struct.name, new_bottle_struct.windows_version, new_bottle_struct.bit,
+          manager_.new_bottle(this, new_bottle_struct.name, new_bottle_struct.storage, new_bottle_struct.windows_version, new_bottle_struct.bit,
                               new_bottle_struct.virtual_desktop_resolution, new_bottle_struct.disable_gecko_mono, new_bottle_struct.audio,
                               new_bottle_struct.wine_bin_path);
         });
@@ -393,8 +393,8 @@ void SignalController::on_bottle_cloned()
 {
   this->cleanup_bottle_manager_thread();
 
-  const auto folder = clone_window_.on_bottle_cloned();
-  manager_.update_config_and_bottles(folder, false);
+  clone_window_.on_bottle_cloned();
+  manager_.update_config_and_bottles(manager_.cloned_path(), false);
 }
 
 /**

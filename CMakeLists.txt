@@ -113,6 +113,7 @@ set(HEADERS
   include/dialog_window.h
   include/bottle_manager.h
   include/bottle_config_file.h
+  include/custom_machines.h
   include/bottle_item.h
   include/machine_status.h
   include/bottle_new_assistant.h

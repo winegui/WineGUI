@@ -58,7 +58,7 @@ public:
   void reset_active_bottle();
 
   // Signal handlers
-  virtual Glib::ustring on_bottle_cloned();
+  virtual void on_bottle_cloned();
   void clone_failed(const Glib::ustring& reason);
 
 protected:

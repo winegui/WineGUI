@@ -55,9 +55,14 @@ public:
   virtual ~BottleManager();
 
   void prepare();
-  void update_config_and_bottles(const Glib::ustring& select_folder_name, bool is_startup);
+  void update_config_and_bottles(const Glib::ustring& select_prefix, bool is_startup);
+  const std::string& cloned_path() const
+  {
+    return cloned_path_;
+  }
   void new_bottle(SignalController* caller,
                   const Glib::ustring& name,
+                  const std::string& storage,
                   BottleTypes::Windows windows_version,
                   BottleTypes::Bit bit,
                   const Glib::ustring& virtual_desktop_resolution,
@@ -109,6 +114,7 @@ public:
   void install_liberation(Gtk::Window* parent);
 
 private:
+  std::string cloned_path_;
   // Synchronizes access to data members using mutexes
   mutable std::mutex error_message_mutex_;
   mutable std::mutex output_loging_mutex_;

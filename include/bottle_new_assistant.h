@@ -32,6 +32,7 @@
 struct NewBottleStruct
 {
   Glib::ustring name;
+  std::string storage;
   BottleTypes::Windows windows_version = BottleTypes::Windows::Unknown;
   BottleTypes::Bit bit = BottleTypes::Bit::win32;
   Glib::ustring virtual_desktop_resolution;
@@ -47,8 +48,9 @@ struct NewBottleStruct
 class BottleNewAssistant : public Gtk::Window
 {
 public:
+  void set_default_storage(const std::string& path);
   // Signals
-  sigc::signal<void(const Glib::ustring&)> new_bottle_finished; /*!< Signal when New Bottle Assistant is finished with the just created bottle name */
+  sigc::signal<void(const Glib::ustring&)> new_bottle_finished; /*!< Signal when New Bottle Assistant is finished with the new machine path */
   sigc::signal<void(Gtk::Window*)> manage_runners;              /*!< Signal when the manage wine runners button is clicked */
 
   BottleNewAssistant();
@@ -82,6 +84,11 @@ private:
   Gtk::CheckButton virtual_desktop_check{"Enable Virtual Desktop Window"};
   Gtk::CheckButton disable_gecko_mono_check{"Disable Gecko & Mono"};
   Gtk::Entry name_entry;
+  Gtk::Entry storage_entry;
+  Gtk::Button reset_storage;
+  Gtk::Label storage_hint;
+  std::string default_storage;
+  void show_storage(const std::string& path);
   Gtk::Entry virtual_desktop_resolution_entry;
   Gtk::Spinner spinner;
   std::map<Glib::ustring, bool> runner_supports_win32_;

@@ -21,6 +21,7 @@
 #include "bottle_manager.h"
 #include "bottle_config_file.h"
 #include "bottle_item.h"
+#include "custom_machines.h"
 #include "general_config_file.h"
 #include "helper.h"
 #include "main_window.h"
@@ -300,10 +301,10 @@ void BottleManager::install_or_update_winetricks_thread(bool install)
 
 /**
  * \brief Update WineGUI Config and update bottles by reading the Wine Bottles from disk and update GUI
- * \param select_folder_name Select a new machine by its unique folder, not its display name.
+ * \param select_prefix Select a new machine by its full path across storage locations.
  * \param is_startup Set to true if this function is called during start-up, otherwise false
  */
-void BottleManager::update_config_and_bottles(const Glib::ustring& select_folder_name, bool is_startup)
+void BottleManager::update_config_and_bottles(const Glib::ustring& select_prefix, bool is_startup)
 {
   // Registry files are cached in-memory only for the duration of this enumeration pass, to avoid
   // re-reading the same user.reg/system.reg from disk many times per bottle. Clear the cache at the
@@ -344,7 +345,14 @@ void BottleManager::update_config_and_bottles(const Glib::ustring& select_folder
   catch (const std::exception& error)
   {
     main_window_.show_error_message(Glib::ustring(error.what()) + "\n\nChoose a valid storage folder in Preferences.");
-    return;
+  }
+  try
+  {
+    CustomMachines().append_available(bottle_dirs);
+  }
+  catch (const std::exception& error)
+  {
+    main_window_.show_error_message(error.what());
   }
 
   if (bottle_dirs.size() > 0)
@@ -367,8 +375,8 @@ void BottleManager::update_config_and_bottles(const Glib::ustring& select_folder
 
       // Never restore by index. Inserts, removals and renames all change row positions.
       auto selected = bottles_.end();
-      if (!select_folder_name.empty())
-        selected = std::ranges::find_if(bottles_, [&](const BottleItem& item) { return item.folder_name() == select_folder_name; });
+      if (!select_prefix.empty())
+        selected = std::ranges::find_if(bottles_, [&](const BottleItem& item) { return item.wine_location() == select_prefix.raw(); });
       else if (!previous.prefix.empty())
       {
         selected = std::ranges::find_if(bottles_, [&](const BottleItem& item) { return item.identity() == previous; });
@@ -402,6 +410,7 @@ void BottleManager::update_config_and_bottles(const Glib::ustring& select_folder
  * \param[in] name                        - Bottle Name
  * \param[in] windows_version             - Windows OS version
  * \param[in] bit                         - Windows Bit (32/64-bit)
+ * \param[in] storage                     - Parent directory for this machine
  * \param[in] virtual_desktop_resolution  - Virtual desktop resolution (empty if disabled)
  * \param[in] disable_gecko_mono          - Disable Gecko/Mono install
  * \param[in] audio                       - Audio Driver type
@@ -409,6 +418,7 @@ void BottleManager::update_config_and_bottles(const Glib::ustring& select_folder
  */
 void BottleManager::new_bottle(SignalController* caller,
                                const Glib::ustring& name,
+                               const std::string& storage,
                                BottleTypes::Windows windows_version,
                                BottleTypes::Bit bit,
                                const Glib::ustring& virtual_desktop_resolution,
@@ -418,7 +428,19 @@ void BottleManager::new_bottle(SignalController* caller,
 {
   try
   {
-    const auto prefix_path = new_machine_path(bottle_location_, name);
+    const auto prefix_path = new_machine_path(storage, name);
+    const bool custom = storage != bottle_location_;
+    if (custom)
+    {
+      // Never create a missing mount or put a machine inside another prefix.
+      auto parent = std::filesystem::canonical(storage);
+      while (parent != parent.root_path())
+      {
+        if (Helper::is_wine_prefix_initialized(parent.string()))
+          throw std::runtime_error("Choose a storage location outside existing Wine machines.");
+        parent = parent.parent_path();
+      }
+    }
     if (wine_bin_path.empty())
     {
       if (Helper::determine_wine_executable() == -1)
@@ -451,6 +473,8 @@ void BottleManager::new_bottle(SignalController* caller,
           config.wine_bin_path = wine_bin_path;
           if (!BottleConfigFile::write_config_file(prefix_path, config, {}))
             throw std::runtime_error("Could not save the machine configuration.");
+          if (custom)
+            CustomMachines().save({config.library.machine_id, prefix_path});
         },
         wine_bin_path.raw(), bit);
 
@@ -527,7 +551,9 @@ void BottleManager::update_bottle(SignalController* caller,
       const string previous_desktop = Helper::get_virtual_desktop(prefix_path);
       const auto previous_audio = Helper::get_audio_driver(prefix_path);
       const bool folder_name_changed = Helper::get_folder_name(prefix_path).compare(folder_name) != 0;
-      const string new_prefix_path = folder_name_changed ? new_machine_path(bottle_location_, folder_name) : prefix_path;
+      const bool custom = folder_name_changed && CustomMachines().contains(target);
+      const auto storage = custom ? std::filesystem::path(prefix_path).parent_path().string() : bottle_location_;
+      const string new_prefix_path = folder_name_changed ? new_machine_path(storage, folder_name) : prefix_path;
       const bool runner_changed = previous_config.wine_bin_path != wine_bin_path.raw() || previous_config.use_wine64 != use_wine64;
       const bool prefix_mutation_requested = runner_changed || previous_windows != windows_version ||
                                              previous_desktop.compare(virtual_desktop_resolution) != 0 || previous_audio != audio ||
@@ -724,11 +750,23 @@ void BottleManager::update_bottle(SignalController* caller,
         verify_target();
         Helper::rename_wine_bottle_folder(prefix_path, new_prefix_path);
         final_prefix_path = new_prefix_path;
+        try
+        {
+          if (custom)
+            CustomMachines().save({target.machine_id, final_prefix_path});
+        }
+        catch (...)
+        {
+          Helper::rename_wine_bottle_folder(final_prefix_path, prefix_path);
+          throw;
+        }
         // Persist the new commands before the next refresh looks up the application IDs.
         if (Helper::rebase_application_commands(app_list, prefix_path, final_prefix_path) &&
             !BottleConfigFile::write_config_file(final_prefix_path, bottle_config, app_list))
         {
           Helper::rename_wine_bottle_folder(final_prefix_path, prefix_path);
+          if (custom)
+            CustomMachines().save(target);
           throw std::runtime_error("Could not save the updated application paths. The original folder name was restored.");
         }
       }
@@ -794,7 +832,9 @@ void BottleManager::clone_bottle(SignalController* caller,
       throw std::runtime_error("Enter a name for the copy.");
 
     const string source = active_bottle_->wine_location();
-    const string destination = new_machine_path(bottle_location_, folder_name);
+    const bool custom = CustomMachines().contains(active_bottle_->identity());
+    const auto storage = custom ? std::filesystem::path(source).parent_path().string() : bottle_location_;
+    const string destination = new_machine_path(storage, folder_name);
     Helper::copy_wine_bottle_folder(source, destination,
                                     [&]
                                     {
@@ -809,7 +849,10 @@ void BottleManager::clone_bottle(SignalController* caller,
                                       Helper::rebase_application_commands(apps, source, destination);
                                       if (!BottleConfigFile::write_config_file(destination, config, apps))
                                         throw std::runtime_error("Could not save the cloned machine configuration.");
+                                      if (custom)
+                                        CustomMachines().save({config.library.machine_id, destination});
                                     });
+    cloned_path_ = destination;
   }
   catch (const std::exception& error)
   {
@@ -843,7 +886,7 @@ void BottleManager::delete_bottle(Gtk::Window* parent)
       auto dialog = main_window_.show_question_dialog(parent, confirm_message, true);
       dialog->set_destructive_action("Delete Machine");
       dialog->signal_response.connect(
-          [this, remove_machine](DialogWindow::ResponseType result)
+          [this, remove_machine, target = active_bottle_->identity()](DialogWindow::ResponseType result)
           {
             if (result == DialogWindow::ResponseType::YES)
             {
@@ -856,6 +899,14 @@ void BottleManager::delete_bottle(Gtk::Window* parent)
               {
                 main_window_.show_error_message(error.what());
                 return;
+              }
+              try
+              {
+                CustomMachines().erase(target);
+              }
+              catch (const std::exception& error)
+              {
+                main_window_.show_error_message(error.what());
               }
               bottle_removed.emit();
               // Update the config and bottles listing

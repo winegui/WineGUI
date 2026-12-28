@@ -151,13 +151,11 @@ void BottleCloneWindow::reset_active_bottle()
 
 /**
  * \brief Handler when the bottle is cloned.
- * \return The folder name of the cloned bottle
  */
-Glib::ustring BottleCloneWindow::on_bottle_cloned()
+void BottleCloneWindow::on_bottle_cloned()
 {
   busy_dialog.hide();
   set_visible(false); // Hide the clone Window
-  return folder_name_entry.get_text();
 }
 
 /**

@@ -390,6 +390,7 @@ void MainWindow::hide_busy_dialog()
 void MainWindow::on_new_bottle_button_clicked()
 {
   // Refresh the wine runner list (the installed set may have changed)
+  new_bottle_assistant_.set_default_storage(general_config_data_.default_folder);
   new_bottle_assistant_.refresh_wine_runner_list();
   new_bottle_assistant_.set_transient_for(*this);
   new_bottle_assistant_.present();

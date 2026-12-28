@@ -24,6 +24,7 @@
 #include "window_keys.h"
 #include "wine_defaults.h"
 #include "wine_runner_manager.h"
+#include <filesystem>
 
 namespace
 {
@@ -138,11 +139,72 @@ void BottleNewAssistant::create_runner_page(Gtk::Box& page)
   manage_runners_button.signal_clicked().connect(sigc::bind(manage_runners, this));
 }
 
+void BottleNewAssistant::set_default_storage(const std::string& path)
+{
+  default_storage = path;
+  show_storage(path);
+}
+
+void BottleNewAssistant::show_storage(const std::string& path)
+{
+  storage_entry.set_text(path);
+  storage_entry.set_tooltip_text(path);
+  storage_entry.set_position(-1);
+  reset_storage.set_visible(path != default_storage);
+  std::error_code error;
+  const auto space = std::filesystem::space(path, error);
+  const Glib::ustring label = path == default_storage ? "Default location" : "Custom location";
+  storage_hint.set_text(label + " (" + (error ? Glib::ustring("space unavailable") : Glib::format_size(space.available) + " available") + ")");
+}
+
 void BottleNewAssistant::create_machine_page(Gtk::Box& page)
 {
   auto& grid = add_form(page, "Name your machine", "Choose the Windows version your application needs.");
   add_field(grid, 0, "Name:", name_entry);
   add_field(grid, 1, "Windows Version:", windows_version_combobox);
+  auto* location = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
+  location->set_margin_top(12);
+  add_field(grid, 2, "Storage location:", *location).set_margin_top(12);
+  storage_entry.set_editable(false);
+  storage_entry.set_hexpand(true);
+  location->append(storage_entry);
+  auto* browse = Gtk::make_managed<Gtk::Button>();
+  browse->set_icon_name("folder-open-symbolic");
+  browse->set_tooltip_text("Choose the parent folder for this machine");
+  location->append(*browse);
+  reset_storage.set_icon_name("edit-undo-symbolic");
+  reset_storage.set_tooltip_text("Use the default storage location");
+  location->append(reset_storage);
+  storage_hint.set_xalign(0);
+  storage_hint.add_css_class("dim-label");
+  grid.attach(storage_hint, 1, 3);
+  reset_storage.signal_clicked().connect([this] { show_storage(default_storage); });
+  browse->signal_clicked().connect(
+      [this]
+      {
+        auto dialog = Gtk::FileDialog::create();
+        dialog->set_title("Choose a storage folder");
+        dialog->set_initial_folder(Gio::File::create_for_path(storage_entry.get_text()));
+        dialog->select_folder(*this,
+                              [this, dialog](const Glib::RefPtr<Gio::AsyncResult>& result)
+                              {
+                                try
+                                {
+                                  const auto path = dialog->select_folder_finish(result)->get_path();
+                                  if (path.empty())
+                                    storage_hint.set_text("Choose a local folder or mounted drive.");
+                                  else
+                                    show_storage(path);
+                                }
+                                catch (const Gtk::DialogError&)
+                                {
+                                }
+                                catch (const Glib::Error& error)
+                                {
+                                  storage_hint.set_text(error.what());
+                                }
+                              });
+      });
   name_entry.set_activates_default(true);
   name_entry.signal_changed().connect(
       [this]
@@ -272,7 +334,7 @@ void BottleNewAssistant::refresh_wine_runner_list()
   {
     Glib::ustring text = runner.display_name;
     if (!runner.wine_version.empty())
-      text += " — Wine " + runner.wine_version;
+      text += " (Wine " + runner.wine_version + ")";
     // The absolute wine binary directory doubles as unique combobox ID (it can never collide with "system")
     wine_runner_combobox.append(runner.bin_dir, text);
     runner_supports_win32_[runner.bin_dir] = runner.supports_win32;
@@ -380,7 +442,7 @@ NewBottleStruct BottleNewAssistant::get_result()
   catch (const std::out_of_range& e)
   {
   }
-  return {name, windows_version, bit, vd_res, disable_gecko_mono, audio, wine_bin_path};
+  return {name, storage_entry.get_text().raw(), windows_version, bit, vd_res, disable_gecko_mono, audio, wine_bin_path};
 }
 
 /**
@@ -388,9 +450,9 @@ NewBottleStruct BottleNewAssistant::get_result()
  */
 void BottleNewAssistant::bottle_created()
 {
-  const Glib::ustring created_bottle_name = name_entry.get_text();
+  const Glib::ustring created_prefix = Glib::build_filename(storage_entry.get_text(), name_entry.get_text());
   reset();
-  new_bottle_finished.emit(created_bottle_name);
+  new_bottle_finished.emit(created_prefix);
 }
 
 void BottleNewAssistant::creation_failed(const Glib::ustring& reason)

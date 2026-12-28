@@ -1,3 +1,4 @@
+#include "custom_machines.h"
 #include "helper.h"
 #include <chrono>
 #include <cstdlib>
@@ -2017,6 +2018,49 @@ static MachineIdentity create_test_machine(const fs::path& path)
   std::ofstream(path / "user.reg") << "WINE REGISTRY Version 2\n#arch=win64\n";
   auto [config, apps] = BottleConfigFile::read_config_file(path.string());
   return {config.library.machine_id, path.string()};
+}
+
+TEST_F(HelperTest, CustomMachineSurvivesDisconnectAndIgnoresUnrelatedPrefixes)
+{
+  const auto root = fs::path(test_dir);
+  const auto drive = root / "External drive";
+  const auto record = root / "records";
+  const auto machine = create_test_machine(drive / "Game");
+  create_test_machine(drive / "Other");
+  CustomMachines(record).save(machine);
+  fs::rename(drive, root / "offline");
+  std::vector<std::string> paths;
+  CustomMachines(record).append_available(paths);
+  EXPECT_TRUE(paths.empty());
+  EXPECT_FALSE(fs::exists(drive));
+  create_test_machine(drive / "Game");
+  CustomMachines(record).append_available(paths);
+  EXPECT_TRUE(paths.empty());
+  fs::rename(drive, root / "replacement");
+  fs::rename(root / "offline", drive);
+  CustomMachines(record).append_available(paths);
+  EXPECT_EQ(paths, std::vector<std::string>{machine.prefix});
+  CustomMachines(record).append_available(paths);
+  EXPECT_EQ(paths.size(), 1u);
+}
+
+TEST_F(HelperTest, CustomMachineRenameCloneAndDeleteKeepSeparateRecords)
+{
+  const auto root = fs::path(test_dir);
+  const CustomMachines registry(root / "records");
+  const auto machine = create_test_machine(root / "Original");
+  registry.save(machine);
+  const MachineIdentity renamed{machine.machine_id, (root / "Renamed").string()};
+  Helper::rename_wine_bottle_folder(machine.prefix, renamed.prefix);
+  registry.save(renamed);
+  EXPECT_FALSE(registry.contains(machine));
+  EXPECT_TRUE(registry.contains(renamed));
+  const auto clone = create_test_machine(root / "Clone");
+  registry.save(clone);
+  registry.erase(renamed);
+  std::vector<std::string> paths;
+  registry.append_available(paths);
+  EXPECT_EQ(paths, std::vector<std::string>{clone.prefix});
 }
 
 TEST_F(HelperTest, DiscoverOnlyWinePrefixesBeforeReadingMachineConfiguration)
