@@ -25,6 +25,7 @@
 
 #include "bottle_types.h"
 #include "busy_dialog.h"
+#include "machine_icon.h"
 #include <gtkmm.h>
 
 using std::string;
@@ -39,6 +40,7 @@ class BottleItem;
 struct UpdateBottleStruct
 {
   MachineIdentity target;
+  MachineIcon::Change icon;
   Glib::ustring name;
   Glib::ustring folder_name;
   Glib::ustring wine_bin_path;
@@ -147,6 +149,12 @@ private:
   void virtual_desktop_resolution_sensitive(bool sensitive);
   void log_level_sensitive(bool sensitive);
   void cpu_core_limit_sensitive(bool sensitive);
+
+  Gtk::Image icon_preview_;
+  Gtk::Button reset_icon_{"Reset"};
+  MachineIcon::Change icon_change_;
+  void choose_icon();
+  void preview_windows_icon();
 
   MachineIdentity edit_target_;
   Gtk::Label target_notice_{"This machine is no longer available. Refresh or reopen Edit Machine."};

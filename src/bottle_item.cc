@@ -20,6 +20,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "bottle_item.h"
+#include "machine_icon.h"
 #include <glibmm/miscutils.h>
 
 #include "helper.h"
@@ -145,22 +146,41 @@ BottleItem::BottleItem(Glib::ustring& name,
         // Gui will be created during the copy constructor called by Gtk
       };
 
+std::string BottleItem::windows_logo(BottleTypes::Windows version)
+{
+  auto name = str_tolower(BottleTypes::to_string(version));
+  std::erase(name, ' ');
+  if (name.starts_with("windows"))
+    name.erase(0, 7);
+  return Helper::get_image_location("windows/" + (version == BottleTypes::Windows::Unknown ? "unknown" : name) + ".svg");
+}
+
+void BottleItem::set_logo(Gtk::Image& destination) const
+{
+  if (custom_logo_)
+    destination.set(custom_logo_);
+  else
+    destination.set(windows_logo(windows()));
+}
+
 void BottleItem::CreateUI()
 {
-  // To lower case
-  std::string windows_str = BottleItem::str_tolower(BottleTypes::to_string(this->windows()));
-  // Remove spaces
-  windows_str.erase(std::remove_if(std::begin(windows_str), std::end(windows_str), [l = std::locale{}](auto ch) { return std::isspace(ch, l); }),
-                    end(windows_str));
   Glib::ustring bit_str = BottleTypes::to_string(this->bit());
-  if (windows_str.starts_with("windows"))
-    windows_str.erase(0, 7);
-  Glib::ustring filename_str = windows() == BottleTypes::Windows::Unknown ? "unknown.svg" : windows_str + ".svg";
   Glib::ustring name_str = this->name();
   Glib::ustring folder_name_str = this->folder_name();
   Glib::ustring name_label_text = (!name_str.empty()) ? name_str : folder_name_str; // Fallback to folder name
-  logo_path_ = Helper::get_image_location("windows/" + filename_str);
-  image.set(logo_path_);
+  if (const auto bytes = MachineIcon::load(wine_location_.raw()))
+  {
+    try
+    {
+      custom_logo_ = Gdk::Texture::create_from_bytes(bytes);
+    }
+    catch (const Glib::Error&)
+    {
+      // An unreadable icon must not prevent the machine from loading.
+    }
+  }
+  set_logo(image);
   image.set_pixel_size(28);
   name_label.add_css_class("wg-name");
   name_label.set_text(name_label_text);

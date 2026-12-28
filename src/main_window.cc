@@ -703,7 +703,7 @@ void MainWindow::set_detailed_info(const BottleItem& bottle)
   dashboard.set_visible(true);
   set_machine_actions_enabled(true);
   update_status();
-  logo.set(bottle.logo());
+  bottle.set_logo(logo);
   logo.set_pixel_size(48);
   architecture.set_text(BottleTypes::to_string(bottle.bit()));
   subtitle.set_text(BottleTypes::to_string(bottle.windows()) + " (" + BottleTypes::to_string(bottle.bit()) + ")");

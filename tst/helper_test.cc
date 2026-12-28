@@ -1,5 +1,6 @@
 #include "custom_machines.h"
 #include "helper.h"
+#include "machine_icon.h"
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -2018,6 +2019,80 @@ static MachineIdentity create_test_machine(const fs::path& path)
   std::ofstream(path / "user.reg") << "WINE REGISTRY Version 2\n#arch=win64\n";
   auto [config, apps] = BottleConfigFile::read_config_file(path.string());
   return {config.library.machine_id, path.string()};
+}
+
+TEST_F(HelperTest, MachineIconBoundsStoredPngBeforeDecoding)
+{
+  const auto file = MachineIcon::path(test_dir);
+  // Only the PNG signature and IHDR are needed for the preflight check.
+  std::string header("\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\1\0\0\0\1\0", 24);
+  header.resize(33);
+  Glib::file_set_contents(file.string(), header);
+  ASSERT_TRUE(MachineIcon::load(test_dir));
+  for (const int offset : {19, 23})
+  {
+    auto oversized = header;
+    oversized[offset] = 1; // 257 pixels
+    Glib::file_set_contents(file.string(), oversized);
+    EXPECT_FALSE(MachineIcon::load(test_dir));
+  }
+  Glib::file_set_contents(file.string(), header);
+  fs::resize_file(file, MachineIcon::max_bytes + 1);
+  EXPECT_FALSE(MachineIcon::load(test_dir));
+  Glib::file_set_contents(file.string(), std::string(50, 'x'));
+  EXPECT_FALSE(MachineIcon::load(test_dir));
+}
+
+TEST_F(HelperTest, FailedIconSaveStillMigratesRenamedMachineShortcut)
+{
+  const auto dir = Glib::build_filename(Glib::get_user_data_dir(), "applications");
+  const std::string file = "winegui-icon-failure-editor.desktop";
+  const auto machine = create_test_machine(fs::path(test_dir) / "Old");
+  const auto target = test_dir + "/New";
+  auto config = BottleConfigFile::get_default_config(machine.prefix);
+  config.name = "Icon Failure";
+  config.library.machine_id = machine.machine_id;
+  std::map<int, ApplicationData> apps{{0, {"Editor", "", machine.prefix + "/edit.exe", "id"}}};
+  ASSERT_TRUE(Helper::create_desktop_file(dir, file, "Editor", "", "old-exec", "", config.name, false, machine.prefix, apps.at(0).command, "id"));
+  fs::create_symlink("other", MachineIcon::path(machine.prefix));
+  Helper::rename_wine_bottle_folder(machine.prefix, target);
+  ASSERT_TRUE(Helper::rebase_application_commands(apps, machine.prefix, target));
+  ASSERT_TRUE(BottleConfigFile::write_config_file(target, config, apps));
+  ASSERT_TRUE(BottleConfigFile::matches_machine({machine.machine_id, target}));
+  EXPECT_THROW(Helper::finish_machine_edit(config.name, machine.prefix, config, apps, target, "icon"), std::runtime_error);
+  auto entry = Glib::KeyFile::create();
+  ASSERT_TRUE(entry->load_from_file(dir + "/" + file));
+  EXPECT_EQ(entry->get_string("Desktop Entry", "Exec").raw(), Helper::build_desktop_exec_line(false, target, "", target + "/edit.exe"));
+  fs::remove(dir + "/" + file);
+}
+
+TEST_F(HelperTest, MachineIconSurvivesCloningAndResetsIndependently)
+{
+  const auto source = create_test_machine(fs::path(test_dir) / "Original");
+  const auto file = MachineIcon::path(source.prefix);
+  MachineIcon::save(source, std::nullopt);
+  EXPECT_FALSE(fs::exists(file));
+  const std::string bytes("a\0b", 3);
+  MachineIcon::save(source, bytes);
+  MachineIcon::save(source, std::nullopt);
+  const MachineIdentity copy{source.machine_id, test_dir + "/Copy"};
+  Helper::copy_wine_bottle_folder(source.prefix, copy.prefix);
+  EXPECT_EQ(Glib::file_get_contents(MachineIcon::path(copy.prefix).string()), bytes);
+  MachineIcon::save(copy, std::string{});
+  EXPECT_FALSE(fs::exists(MachineIcon::path(copy.prefix)));
+  EXPECT_EQ(Glib::file_get_contents(file.string()), bytes);
+}
+
+TEST_F(HelperTest, MachineIconRejectsChangedTargetsAndLinks)
+{
+  const auto machine = create_test_machine(fs::path(test_dir) / "Test");
+  const MachineIdentity stale{BottleConfigFile::new_id(), machine.prefix};
+  EXPECT_THROW(MachineIcon::save(stale, "new icon"), std::runtime_error);
+  const auto other = test_dir + "/other";
+  std::ofstream(other) << "original";
+  fs::create_symlink(other, MachineIcon::path(machine.prefix));
+  EXPECT_THROW(MachineIcon::save(machine, "new icon"), std::runtime_error);
+  EXPECT_EQ(Glib::file_get_contents(other), "original");
 }
 
 TEST_F(HelperTest, CustomMachineSurvivesDisconnectAndIgnoresUnrelatedPrefixes)

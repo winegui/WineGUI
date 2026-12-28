@@ -165,9 +165,11 @@ public:
   {
     return problem_;
   }
-  const Glib::ustring& logo() const
+  static std::string windows_logo(BottleTypes::Windows version);
+  void set_logo(Gtk::Image& destination) const;
+  bool has_custom_logo() const
   {
-    return logo_path_;
+    return custom_logo_ != nullptr;
   }
 
   /// set status
@@ -343,7 +345,8 @@ protected:
   Gtk::Image image;      /*!< Windows logo of the Wine bottle */
   Gtk::Label name_label; /*!< Name of the Wine Bottle */
   Gtk::Label system_label;
-  Glib::ustring logo_path_, problem_;
+  Glib::RefPtr<Gdk::Texture> custom_logo_;
+  Glib::ustring problem_;
   MachineStatus status_stack{MachineStatus::Placement::Sidebar};
 
 private:

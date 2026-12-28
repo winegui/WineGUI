@@ -29,6 +29,7 @@
 
 #include "bottle_types.h"
 #include "general_config_struct.h"
+#include "machine_icon.h"
 #include "wine_runner_types.h"
 
 using std::string;
@@ -86,7 +87,8 @@ public:
                      bool enable_gallium_hud,
                      bool enable_mangohud,
                      bool use_wine64,
-                     int cpu_core_limit);
+                     int cpu_core_limit,
+                     const MachineIcon::Change& icon);
   void clone_bottle(SignalController* caller,
                     const Glib::ustring& name,
                     const Glib::ustring& folder_name,

@@ -232,6 +232,30 @@ void BottleEditWindow::create_layout()
   general_grid.attach(virtual_desktop_check, 1, row++, 2);
   general_grid.attach(virtual_desktop_resolution_label, 0, row);
   general_grid.attach(virtual_desktop_resolution_entry, 1, row++, 2);
+
+  auto* icon_label = Gtk::make_managed<Gtk::Label>("Machine Icon:");
+  icon_label->set_halign(Gtk::Align::END);
+  auto* icon_row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+  icon_preview_.set_pixel_size(40);
+  auto* choose = Gtk::make_managed<Gtk::Button>("Choose Icon…");
+  choose->set_valign(Gtk::Align::CENTER);
+  reset_icon_.set_valign(Gtk::Align::CENTER);
+  reset_icon_.set_tooltip_text("Use the Windows version logo");
+  icon_row->append(icon_preview_);
+  icon_row->append(*choose);
+  icon_row->append(reset_icon_);
+  general_grid.attach(*icon_label, 0, row);
+  general_grid.attach(*icon_row, 1, row++, 2);
+  choose->signal_clicked().connect(sigc::mem_fun(*this, &BottleEditWindow::choose_icon));
+  reset_icon_.signal_clicked().connect(
+      [this]
+      {
+        icon_change_ = std::string{};
+        reset_icon_.set_sensitive(false);
+        preview_windows_icon();
+      });
+  windows_version_combobox.signal_changed().connect(sigc::mem_fun(*this, &BottleEditWindow::preview_windows_icon));
+
   general_grid.attach(description_label, 0, row);
   general_grid.attach(description_scrolled_window, 1, row, 2);
 
@@ -298,6 +322,11 @@ void BottleEditWindow::show()
     update_target_actions();
     set_title("Edit Machine - " +
               ((!active_bottle_->name().empty()) ? active_bottle_->name() : active_bottle_->folder_name())); // Fallback to folder name
+
+    icon_change_.reset();
+    active_bottle_->set_logo(icon_preview_);
+    std::error_code error;
+    reset_icon_.set_sensitive(std::filesystem::is_regular_file(std::filesystem::symlink_status(MachineIcon::path(edit_target_.prefix), error)));
 
     // Set name
     name_entry.set_text(active_bottle_->name());
@@ -635,6 +664,7 @@ void BottleEditWindow::on_save_button_clicked()
 
   UpdateBottleStruct update_bottle_struct;
   update_bottle_struct.target = edit_target_;
+  update_bottle_struct.icon = icon_change_;
   update_bottle_struct.windows_version = WineDefaults::WindowsOs; // Fallback
   update_bottle_struct.audio = WineDefaults::AudioDriver;         // Fallback
   update_bottle_struct.virtual_desktop_resolution = "";           // Empty string default (= disabled windowed mode)
@@ -712,4 +742,55 @@ void BottleEditWindow::on_save_button_clicked()
   }
 
   update_bottle.emit(update_bottle_struct);
+}
+
+void BottleEditWindow::preview_windows_icon()
+{
+  if ((icon_change_ && !icon_change_->empty()) || (!icon_change_ && active_bottle_ && active_bottle_->has_custom_logo()))
+    return;
+  const auto id = windows_version_combobox.get_active_id();
+  if (!id.empty())
+    icon_preview_.set(BottleItem::windows_logo(BottleTypes::SupportedWindowsVersions.at(std::stoul(id.raw())).first));
+}
+
+void BottleEditWindow::choose_icon()
+{
+  if (!check_target())
+    return;
+  auto dialog = Gtk::FileDialog::create();
+  dialog->set_title("Choose Machine Icon");
+  auto filter = Gtk::FileFilter::create();
+  filter->set_name("Images (PNG, SVG, JPEG, ICO)");
+  for (const auto* suffix : {"png", "svg", "jpg", "jpeg", "ico"})
+    filter->add_suffix(suffix);
+  auto filters = Gio::ListStore<Gtk::FileFilter>::create();
+  filters->append(filter);
+  dialog->set_filters(filters);
+  dialog->set_default_filter(filter);
+  dialog->open(*this,
+               [this, dialog, target = edit_target_](const Glib::RefPtr<Gio::AsyncResult>& result)
+               {
+                 if (!get_visible() || target != edit_target_ || !check_target())
+                   return;
+                 try
+                 {
+                   const auto file = dialog->open_finish(result);
+                   const auto pixbuf = Gdk::Pixbuf::create_from_file(file->get_path(), MachineIcon::max_dimension, MachineIcon::max_dimension, true);
+                   auto texture = Gdk::Texture::create_for_pixbuf(pixbuf);
+                   auto png = texture->save_to_png_bytes();
+                   gsize size = 0;
+                   const auto* data = static_cast<const char*>(png->get_data(size));
+                   icon_change_ = std::string(data, size);
+                   icon_preview_.set(texture);
+                   reset_icon_.set_sensitive(true);
+                 }
+                 catch (const Gtk::DialogError&)
+                 {
+                   // The chooser was dismissed.
+                 }
+                 catch (const Glib::Error& error)
+                 {
+                   error_dialog_.show_message(Glib::ustring("Could not load the machine icon.\n\n") + error.what());
+                 }
+               });
 }

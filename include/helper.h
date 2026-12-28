@@ -19,6 +19,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #pragma once
+#include "machine_icon.h"
 #include <set>
 
 #include <chrono>
@@ -205,6 +206,12 @@ public:
                                   const string& bottle_path = "",
                                   const string& application_command = "",
                                   const string& application_id = "");
+  static void finish_machine_edit(const string& old_name,
+                                  const string& old_prefix,
+                                  const BottleConfigData& config,
+                                  const std::map<int, ApplicationData>& apps,
+                                  const string& prefix,
+                                  const MachineIcon::Change& icon);
   static vector<string> refresh_managed_shortcuts(const string& old_bottle_name,
                                                   const string& old_prefix_path,
                                                   const BottleConfigData& bottle_config,

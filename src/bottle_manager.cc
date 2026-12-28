@@ -525,7 +525,8 @@ void BottleManager::update_bottle(SignalController* caller,
                                   bool enable_gallium_hud,
                                   bool enable_mangohud,
                                   bool use_wine64,
-                                  int cpu_core_limit)
+                                  int cpu_core_limit,
+                                  const MachineIcon::Change& icon)
 {
   try
   {
@@ -774,21 +775,7 @@ void BottleManager::update_bottle(SignalController* caller,
         }
       }
 
-      const vector<string> stale_shortcuts =
-          Helper::refresh_managed_shortcuts(old_bottle_name, prefix_path, bottle_config, app_list, final_prefix_path);
-      if (!stale_shortcuts.empty())
-      {
-        string message = "The machine was saved, but WineGUI could not refresh these shortcuts:";
-        for (const string& shortcut : stale_shortcuts)
-          message += "\n" + shortcut;
-        message += "\n\nRecreate those shortcuts manually.";
-        {
-          std::lock_guard<std::mutex> lock(error_message_mutex_);
-          error_message_ = message;
-        }
-        caller->signal_error_message_during_update();
-        return;
-      }
+      Helper::finish_machine_edit(old_bottle_name, prefix_path, bottle_config, app_list, final_prefix_path, icon);
     }
     else
     {

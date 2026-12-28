@@ -2552,6 +2552,37 @@ exported_command(const Glib::RefPtr<Glib::KeyFile>& keyfile, bool managed, const
   return command;
 }
 
+void Helper::finish_machine_edit(const string& old_name,
+                                 const string& old_prefix,
+                                 const BottleConfigData& config,
+                                 const std::map<int, ApplicationData>& apps,
+                                 const string& prefix,
+                                 const MachineIcon::Change& icon)
+{
+  // Only this save knows the old prefix. Migrate launchers before any optional icon write can fail.
+  const auto stale = refresh_managed_shortcuts(old_name, old_prefix, config, apps, prefix);
+  string message;
+  if (!stale.empty())
+  {
+    message = "The machine was saved, but WineGUI could not refresh these shortcuts:";
+    for (const auto& shortcut : stale)
+      message += "\n" + shortcut;
+    message += "\n\nRecreate those shortcuts manually.";
+  }
+  try
+  {
+    MachineIcon::save({config.library.machine_id, prefix}, icon);
+  }
+  catch (const std::exception& error)
+  {
+    if (!message.empty())
+      message += "\n\n";
+    message += string("Could not save the machine icon: ") + error.what();
+  }
+  if (!message.empty())
+    throw std::runtime_error(message);
+}
+
 vector<string> Helper::refresh_managed_shortcuts(const string& old_bottle_name,
                                                  const string& old_prefix_path,
                                                  const BottleConfigData& bottle_config,
