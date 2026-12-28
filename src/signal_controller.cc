@@ -303,8 +303,8 @@ void SignalController::on_new_bottle(const NewBottleStruct& new_bottle_struct)
         [this, new_bottle_struct]
         {
           manager_.new_bottle(this, new_bottle_struct.name, new_bottle_struct.storage, new_bottle_struct.windows_version, new_bottle_struct.bit,
-                              new_bottle_struct.virtual_desktop_resolution, new_bottle_struct.disable_gecko_mono, new_bottle_struct.audio,
-                              new_bottle_struct.wine_bin_path);
+                              new_bottle_struct.virtual_desktop_resolution, new_bottle_struct.disable_gecko_mono, new_bottle_struct.cpu_core_limit,
+                              new_bottle_struct.audio, new_bottle_struct.wine_bin_path);
         });
   }
 }

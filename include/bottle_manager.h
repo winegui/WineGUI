@@ -67,6 +67,7 @@ public:
                   BottleTypes::Bit bit,
                   const Glib::ustring& virtual_desktop_resolution,
                   bool disable_gecko_mono,
+                  int cpu_core_limit,
                   BottleTypes::AudioDriver audio,
                   const Glib::ustring& wine_bin_path = "");
   void update_bottle(SignalController* caller,

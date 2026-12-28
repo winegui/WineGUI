@@ -413,6 +413,7 @@ void BottleManager::update_config_and_bottles(const Glib::ustring& select_prefix
  * \param[in] storage                     - Parent directory for this machine
  * \param[in] virtual_desktop_resolution  - Virtual desktop resolution (empty if disabled)
  * \param[in] disable_gecko_mono          - Disable Gecko/Mono install
+ * \param[in] cpu_core_limit             - Logical CPU limit for application launches (zero for unlimited)
  * \param[in] audio                       - Audio Driver type
  * \param[in] wine_bin_path               - Wine binary directory of the selected Wine runner (empty = system Wine)
  */
@@ -423,6 +424,7 @@ void BottleManager::new_bottle(SignalController* caller,
                                BottleTypes::Bit bit,
                                const Glib::ustring& virtual_desktop_resolution,
                                bool disable_gecko_mono,
+                               int cpu_core_limit,
                                BottleTypes::AudioDriver audio,
                                const Glib::ustring& wine_bin_path)
 {
@@ -470,6 +472,7 @@ void BottleManager::new_bottle(SignalController* caller,
 
           auto config = BottleConfigFile::get_default_config(prefix_path);
           config.name = name;
+          config.cpu_core_limit = cpu_core_limit;
           config.wine_bin_path = wine_bin_path;
           if (!BottleConfigFile::write_config_file(prefix_path, config, {}))
             throw std::runtime_error("Could not save the machine configuration.");

@@ -37,6 +37,7 @@ struct NewBottleStruct
   BottleTypes::Bit bit = BottleTypes::Bit::win32;
   Glib::ustring virtual_desktop_resolution;
   bool disable_gecko_mono = false;
+  int cpu_core_limit = 0;
   BottleTypes::AudioDriver audio = BottleTypes::AudioDriver::pulseaudio;
   Glib::ustring wine_bin_path; /*!< Wine binary directory of the selected Wine runner (empty string = system Wine) */
 };
@@ -82,6 +83,8 @@ private:
   Gtk::ComboBoxText wine_runner_combobox;
   Gtk::ComboBoxText audio_driver_combobox;
   Gtk::CheckButton virtual_desktop_check{"Enable Virtual Desktop Window"};
+  Gtk::CheckButton cpu_limit_check{"Limit CPU cores"};
+  Gtk::SpinButton cpu_limit_spin;
   Gtk::CheckButton disable_gecko_mono_check{"Disable Gecko & Mono"};
   Gtk::Entry name_entry;
   Gtk::Entry storage_entry;

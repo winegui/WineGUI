@@ -20,10 +20,12 @@
  */
 #include "bottle_new_assistant.h"
 #include "bottle_types.h"
+#include "helper.h"
 #include "machine_form.h"
 #include "window_keys.h"
 #include "wine_defaults.h"
 #include "wine_runner_manager.h"
+#include <algorithm>
 #include <filesystem>
 
 namespace
@@ -66,7 +68,7 @@ namespace
 BottleNewAssistant::BottleNewAssistant()
 {
   set_title("Create a New Machine");
-  set_default_size(600, 360);
+  set_default_size(600, 390);
   set_modal(true);
   WindowKeys::close_on_escape(*this);
 
@@ -223,7 +225,16 @@ void BottleNewAssistant::create_settings_page(Gtk::Box& page)
   add_field(grid, 0, "Audio Driver:", audio_driver_combobox);
   grid.attach(virtual_desktop_check, 1, 1);
   auto& resolution = add_field(grid, 2, "Window Resolution:", virtual_desktop_resolution_entry);
-  grid.attach(disable_gecko_mono_check, 1, 3);
+  auto* cpu_row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+  cpu_row->append(cpu_limit_check);
+  cpu_row->append(cpu_limit_spin);
+  cpu_limit_check.set_tooltip_text("Limit the number of logical CPUs available to Wine and its runner");
+  cpu_limit_spin.set_numeric(true);
+  cpu_limit_spin.set_width_chars(4);
+  cpu_limit_spin.set_increments(1, 1);
+  cpu_limit_check.signal_toggled().connect([this] { cpu_limit_spin.set_sensitive(cpu_limit_check.get_active()); });
+  grid.attach(*cpu_row, 1, 3);
+  grid.attach(disable_gecko_mono_check, 1, 4);
 
   auto update_resolution = [this, &resolution]
   {
@@ -315,6 +326,20 @@ void BottleNewAssistant::reset()
   windows_version_combobox.set_active_id(std::to_string(BottleTypes::DefaultBottleIndex));
   audio_driver_combobox.set_active_id(std::to_string(BottleTypes::DefaultAudioDriverIndex));
   virtual_desktop_check.set_active(false);
+  int available = 1;
+  try
+  {
+    available = std::max(1, static_cast<int>(Helper::get_allowed_cpu_ids().size()));
+  }
+  catch (const std::runtime_error&)
+  {
+    // Leave CPU limiting disabled when affinity cannot be determined.
+  }
+  cpu_limit_check.set_active(false);
+  cpu_limit_check.set_sensitive(available > 1);
+  cpu_limit_spin.set_sensitive(false);
+  cpu_limit_spin.set_range(1, available);
+  cpu_limit_spin.set_value(std::min(4, available));
   disable_gecko_mono_check.set_active(false);
   virtual_desktop_resolution_entry.set_text(MachineForm::default_resolution);
   show_step(Step::Runner);
@@ -442,7 +467,8 @@ NewBottleStruct BottleNewAssistant::get_result()
   catch (const std::out_of_range& e)
   {
   }
-  return {name, storage_entry.get_text().raw(), windows_version, bit, vd_res, disable_gecko_mono, audio, wine_bin_path};
+  const int cpu_core_limit = cpu_limit_check.get_active() ? cpu_limit_spin.get_value_as_int() : 0;
+  return {name, storage_entry.get_text().raw(), windows_version, bit, vd_res, disable_gecko_mono, cpu_core_limit, audio, wine_bin_path};
 }
 
 /**
