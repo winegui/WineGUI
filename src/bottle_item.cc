@@ -194,6 +194,7 @@ void BottleItem::CreateUI()
   grid.set_column_spacing(7);
   grid.set_row_spacing(2);
   grid.set_margin(7);
+  grid.set_margin_end(12); // Leave room for the overlay scrollbar beside the status.
   grid.attach(image, 0, 0, 1, 2);
   grid.attach(name_label, 1, 0);
   grid.attach(status_stack, 2, 0);

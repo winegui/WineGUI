@@ -104,6 +104,12 @@ namespace
   {
     auto css = Gtk::CssProvider::create();
     css->load_from_data(R"(
+ /* Keep overlay thumbs near the edge. Adwaita otherwise enlarges both the thumb and its inset on hover. */
+ scrollbar.overlay-indicator.vertical > range > trough {margin-left:1px;margin-right:1px;}
+ scrollbar.overlay-indicator.horizontal > range > trough {margin-top:1px;margin-bottom:1px;}
+ scrollbar.overlay-indicator.vertical > range > trough > slider {min-width:6px;}
+ scrollbar.overlay-indicator.horizontal > range > trough > slider {min-height:6px;}
+
  /* Keep the compact GTK menu layout without changing other popovers. */
  menubar {padding:0;}
  menubar > item {border-radius:0;}
@@ -121,6 +127,7 @@ namespace
 
  .wg-pane, .wg-pane list {background-color:@sidebar_bg_color; color:@sidebar_fg_color;}
  /* Leave the grab area on the dashboard side of the one-pixel divider. */
+ .wg-machine-split > separator.wide {min-width:5px;border:0;background:transparent;box-shadow:inset 1px 0 alpha(currentColor,.15);}
  .wg-app-split > separator.wide {min-width:5px;margin-right:1px;border:0;background:transparent;box-shadow:1px 0 alpha(currentColor,.15);}
  .wg-pane button.flat {min-width:20px;min-height:22px;padding:4px;}
  .wg-pane row {padding:0;border-radius:0;}
@@ -163,6 +170,9 @@ void MainWindow::build_panels()
   style();
   root.content.append(main_paned);
   main_paned.set_vexpand(true);
+  // Confine the resize target to the separator so it cannot intercept scrollbar drags.
+  main_paned.add_css_class("wg-machine-split");
+  main_paned.set_wide_handle();
   main_paned.set_start_child(machines);
   main_paned.set_resize_start_child(false);
   main_paned.set_shrink_start_child(false);
@@ -452,7 +462,8 @@ void MainWindow::update_layout(int width)
 void MainWindow::restore_applications_width(int width)
 {
   const int sidebar = docked_applications_width > 0 ? docked_applications_width : default_applications_width;
-  container_paned.set_position(std::max(390, width - main_paned.get_position() - sidebar - 1));
+  constexpr int machine_separator_width = 5; // Matches .wg-machine-split above.
+  container_paned.set_position(std::max(390, width - main_paned.get_position() - sidebar - machine_separator_width));
 }
 
 void MainWindow::build_cards()
