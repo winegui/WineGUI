@@ -25,6 +25,7 @@
           <li>Choose a storage folder for each new machine and see the available space without changing your default location.</li>
           <li>Keep clones alongside machines stored in custom folders. After reconnecting a drive, choose View → Refresh to show its machines again.</li>
           <li>Set an optional CPU core limit when creating a machine.</li>
+          <li>Choose a custom icon for each machine in Edit Machine → General. The icon appears in the sidebar and dashboard, and each clone keeps its own copy.</li>
           <li>See which machines in the current list use a Wine runner before removing it.</li>
           <li>Keep overlay scrollbars clear of machine status labels and prevent them from widening on hover.</li>
           <li>Identify menu and desktop shortcut destinations by their new icons.</li>
