@@ -170,6 +170,8 @@ PYTHON_STDLIB="$("${PYTHON3_EXECUTABLE}" -c 'import sysconfig; print(sysconfig.g
 PYTHON_VERSION_DIR="python$("${PYTHON3_EXECUTABLE}" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
 mkdir -p "${APPDIR}/usr/lib/${PYTHON_VERSION_DIR}"
 cp -a "${PYTHON_STDLIB}/." "${APPDIR}/usr/lib/${PYTHON_VERSION_DIR}/"
+# Python build objects are not runtime libraries and cannot be patched by linuxdeploy.
+find "${APPDIR}/usr/lib/${PYTHON_VERSION_DIR}" -type f -path "*/config-*/*.o" -delete
 
 # linuxdeploy discovers plugins named 'linuxdeploy-plugin-<name>' on PATH.
 export PATH="${TOOLS_DIR}:${PATH}"
