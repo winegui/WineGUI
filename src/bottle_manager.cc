@@ -952,8 +952,9 @@ std::vector<WineRunner::MachineRunner> BottleManager::get_machine_runners() cons
 {
   std::vector<WineRunner::MachineRunner> machines;
   machines.reserve(bottles_.size());
-  for (const auto& bottle : bottles_)
-    machines.push_back({bottle.name().empty() ? bottle.folder_name().raw() : bottle.name().raw(), bottle.wine_bin_path()});
+  std::transform(
+      bottles_.begin(), bottles_.end(), std::back_inserter(machines), [](const BottleItem& bottle)
+      { return WineRunner::MachineRunner{bottle.name().empty() ? bottle.folder_name().raw() : bottle.name().raw(), bottle.wine_bin_path()}; });
   return machines;
 }
 
