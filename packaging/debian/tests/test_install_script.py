@@ -37,6 +37,29 @@ class InstallScriptTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), expected)
 
+    def test_newer_ubuntu_uses_resolute_with_notice(self):
+        for release in (
+            "ID=ubuntu\nVERSION_ID=26.10\nVERSION_CODENAME=stonking\nUBUNTU_CODENAME=stonking\n",
+            'ID=ubuntu\nVERSION_ID="27.04"\nVERSION_CODENAME=future\n',
+            "ID=other\nUBUNTU_CODENAME=stonking\nVERSION_ID=2\n",
+        ):
+            with self.subTest(release=release):
+                result = self.detect(release)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), "resolute")
+                self.assertIn("trying the Ubuntu 26.04", result.stderr)
+
+    def test_no_fallback_for_older_or_unidentified_bases(self):
+        for release in (
+            "ID=ubuntu\nVERSION_ID=25.10\nVERSION_CODENAME=questing\n",
+            "ID=ubuntu\nVERSION_ID=27.4\n",
+            "ID=ubuntu\nVERSION_CODENAME=unknown\n",
+            "ID=other\nID_LIKE=ubuntu\nVERSION_ID=30.04\n",
+            "ID=debian\nVERSION_ID=15\nVERSION_CODENAME=duke\n",
+        ):
+            with self.subTest(release=release):
+                self.assertNotEqual(self.detect(release).returncode, 0)
+
     def test_unsupported_derivative_fails_closed(self):
         result = self.detect(
             'ID=anduinos\nID_LIKE="ubuntu debian"\nVERSION_CODENAME=questing\nUBUNTU_CODENAME=questing\n'

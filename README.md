@@ -55,6 +55,8 @@ On supported 64-bit Debian, Ubuntu and derivative releases, run
 curl -fsSL https://raw.githubusercontent.com/winegui/WineGUI/main/scripts/install.sh | sudo bash
 ```
 
+On Ubuntu 26.10 and newer releases without a dedicated build, the installer tries the Ubuntu 26.04 package and keeps APT updates enabled. Compatibility depends on the libraries available on your system.
+
 The official DEB also enables the WineGUI repository on supported releases. After installing it, run `sudo apt update`.
 
 </details>

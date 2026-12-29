@@ -128,7 +128,12 @@ def prepare(args):
         key, fingerprints = public_key(Path(args.key_file), args.fingerprints)
     args.output.mkdir(parents=True, exist_ok=True)
     common = (HERE / "lifecycle.sh").read_text()
+    # Keep the curl installer standalone and embed its POSIX resolver in the DEB.
+    installer = (HERE.parents[1] / "scripts/install.sh").read_text()
+    start = installer.index("# BEGIN SUITE DETECTION")
+    end = installer.index("# END SUITE DETECTION", start)
     substitutions = {
+        "@SUITE_DETECTION@": installer[start:end].strip(),
         "@APT_ENABLED@": args.enabled,
         "@KEY_GENERATION@": str(generation),
         "@KEY_BASE64@": base64.b64encode(key).decode(),

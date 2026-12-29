@@ -280,10 +280,46 @@ class PackagingTests(unittest.TestCase):
         self.assertTrue(key.exists())
         self.assertTrue((root / "etc/apt/sources.list.d/winegui.sources").exists())
 
+    def test_installer_prefers_exact_suites_and_falls_back_to_latest_ubuntu(self):
+        installer = DEBIAN_DIR.parents[1] / "scripts/install.sh"
+        ubuntu = {name: version for name, (family, version) in SUITES.items() if family == "ubuntu"}
+        latest = max(ubuntu, key=ubuntu.get)
+        for suite in SUITES:
+            release = self.os_release(suite) / "etc/os-release"
+            result = subprocess.run(
+                ["bash", installer, "--print-suite", release],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.stdout.strip(), suite)
+            self.assertEqual(result.stderr, "")
+        future = self.temporary / "future-ubuntu"
+        future.write_text("ID=ubuntu\nVERSION_ID=99.04\nVERSION_CODENAME=future\n")
+        result = subprocess.run(
+            ["bash", installer, "--print-suite", future], check=True, capture_output=True, text=True
+        )
+        self.assertEqual(result.stdout.strip(), latest)
+
+    def test_forward_ubuntu_source_survives_upgrade_and_respects_opt_out(self):
+        root, output = self.generate("resolute")
+        postinst = output / "postinst"
+        source = root / "etc/apt/sources.list.d/winegui.sources"
+        for version, codename in (("26.10", "stonking"), ("27.04", "future")):
+            (root / "etc/os-release").write_text(
+                f"ID=ubuntu\nVERSION_ID={version}\nUBUNTU_CODENAME={codename}\n"
+            )
+            result = self.run_script(postinst, root, "configure")
+            self.assertIn("trying the Ubuntu 26.04", result.stderr)
+            self.assertIn("Suites: resolute", source.read_text())
+        source.unlink()
+        self.run_script(postinst, root, "configure")
+        self.assertFalse(source.exists())
+
     def test_unsupported_suite_does_not_create_source(self):
         root = self.temporary / "unsupported"
         (root / "etc").mkdir(parents=True)
-        (root / "etc/os-release").write_text("ID=ubuntu\nVERSION_ID=99.04\nVERSION_CODENAME=unknown\n")
+        (root / "etc/os-release").write_text("ID=ubuntu\nVERSION_ID=25.10\nVERSION_CODENAME=questing\n")
         _, output = self.generate(output_name="supported-script")
         result = self.run_script(output / "postinst", root, "configure")
         self.assertIn("unsupported", result.stderr)
