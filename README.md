@@ -27,45 +27,41 @@ WineGUI helps you install and run Windows applications and games on Linux. Creat
 
 ## Download
 
-Download WineGUI from [GitHub](https://github.com/winegui/WineGUI/releases) or [GitLab](https://gitlab.melroy.org/melroy/winegui/-/releases) (Assets → Packages). **All packages require Wine 9 or later on your system.**
+Download the latest WineGUI release from **[GitHub Releases](https://github.com/winegui/WineGUI/releases)** or [GitLab Releases](https://gitlab.melroy.org/melroy/winegui/-/releases) (Assets → Packages).
 
-- **AppImage** - Run without installation on most Linux distributions.
-- **DEB** - Debian, Ubuntu, Linux Mint and derivatives.
-- **RPM** - Fedora, RHEL and derivatives.
-- **Binary tar.gz** - Manual installation.
+**Wine 9 or later is required.**
 
-<details>
-<summary>Run the AppImage</summary>
+| Package           | Recommended for                                                                 |
+| ----------------- | ------------------------------------------------------------------------------- |
+| **DEB**           | Ubuntu, Debian, Linux Mint and derivatives                                      |
+| **RPM**           | Fedora, RHEL and derivatives                                                    |
+| **AppImage**      | Most Linux distributions, without installation                                  |
+| **Binary tar.gz** | Manual installation. GE-Proton requires Python 3.10 or later with this archive. |
 
-Run these commands in the directory containing the downloaded AppImage.
+### Install with APT
+
+If you prefer the terminal, run this command on supported Debian and Ubuntu-based systems (amd64) to install WineGUI and receive updates through APT.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/winegui/WineGUI/main/scripts/install.sh | sudo bash
+```
+
+On Ubuntu 26.10, the installer uses the Ubuntu 26.04 package and sets up APT updates.
+
+### Run the AppImage
+
+Open a terminal in the folder where you downloaded the AppImage and run both commands.
 
 ```sh
 chmod +x WineGUI-*.AppImage
 ./WineGUI-*.AppImage
 ```
 
-</details>
-
-<details>
-<summary>Install via APT and receive updates</summary>
-
-On supported 64-bit Debian, Ubuntu and derivative releases, run
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/winegui/WineGUI/main/scripts/install.sh | sudo bash
-```
-
-On Ubuntu 26.10 and newer releases without a dedicated build, the installer tries the Ubuntu 26.04 package and keeps APT updates enabled. Compatibility depends on the libraries available on your system.
-
-The official DEB also enables the WineGUI repository on supported releases. After installing it, run `sudo apt update`.
-
-</details>
-
 ## Features
 
 - **Graphical user-interface** on top of [Wine](https://www.winehq.org/)
 - Creating a new machine using an **easy step-by-step wizard**
-- **Download & switch Wine versions** with a single click (Vanilla, Staging, Staging-TkG, Wine-Proton, and GE-Proton), selectable per machine
+- **Download & switch Wine versions** with a single click (Vanilla, Staging, Staging-TkG, Wine-Proton, and [GE-Proton](doc/ge-proton.md)), selectable per machine. WineGUI manages GE-Proton automatically. Steam is optional.
 - **Machine icons** default to the Windows version logo. Choose a PNG, SVG, JPEG or ICO file under **Edit Machine → General**. Each clone keeps its own copy. Choose **Reset** and save to restore the Windows logo.
 - **Storage location** lets you choose a parent folder for a new machine without changing Preferences. Clones of custom machines stay alongside the original. After reconnecting a drive, choose **View → Refresh**.
 - **Application list** per machine (with _search feature_ and _add shortcuts_ to desktop or your menu)
@@ -75,17 +71,6 @@ The official DEB also enables the WineGUI repository on supported releases. Afte
 - Run a program, open the `C:` drive, simulate a reboot or stop all processes
 
 A 64-bit machine can run 32-bit applications through WoW64. If an application needs a native 32-bit Wine prefix, choose a regular Wine runner with 32-bit support. Runners marked **WoW64** and GE-Proton only create 64-bit machines.
-
-<details>
-<summary>GE-Proton requirements and compatibility</summary>
-
-WineGUI manages the GE-Proton runtime automatically. Steam is optional. For the standalone binary `.tar.gz`, install Python 3.10 or later.
-
-GE-Proton supports 64-bit machines, including WoW64.
-
-To enable game-specific fixes, set `GAMEID` and `STORE` in the machine’s environment variables to match the [compatibility database](https://umu.openwinecomponents.org/).
-
-</details>
 
 ## Contributing
 
@@ -101,7 +86,10 @@ Please, read the dedicated [contributing page](CONTRIBUTING.md).
 
 WineGUI uses C++23 with [gtkmm 4](https://gtkmm.gnome.org/) and [libadwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/).
 
-The following build dependencies should be met first:
+On Debian, Ubuntu and Linux Mint, run `./scripts/deps.sh` to install build, documentation and packaging dependencies. Install the static analysis and formatting tools and clangd separately if needed.
+
+<details>
+<summary>Compiler versions and full dependency list</summary>
 
 - gcc/g++ (advised: v13 or later) or clang (advised: v18 or later)
 - cmake (3.25 or newer)
@@ -129,11 +117,14 @@ For generating docs:
 - doxygen
 - graphviz
 
-On Debian, Ubuntu and Linux Mint, run `./scripts/deps.sh` to install build, documentation and packaging dependencies. Install the static analysis and formatting tools and clangd separately if needed.
+</details>
 
 ### Build
 
 From a Git checkout, run `./scripts/build.sh` to build WineGUI with Doxygen documentation. For a release archive, use `WineGUI-Source-*.tar.gz`, which includes the project version in `version.txt`.
+
+<details>
+<summary>Manual CMake configuration and release flags</summary>
 
 To build without documentation, run
 
@@ -143,6 +134,8 @@ cmake --build build
 ```
 
 For a release build, add `-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr` to the first command. List configuration options with `cmake -LAH -N build`.
+
+</details>
 
 After editing the source, rebuild with `cmake --build build`.
 
@@ -181,6 +174,9 @@ WineGUI includes unit tests using the Google Test framework. Tests are located i
 
 Run the C++ tests from the project root with `./scripts/run-tests.sh`. CMake downloads GoogleTest on the first configuration.
 
+<details>
+<summary>Build and run C++ tests manually</summary>
+
 To build and run them manually, use
 
 ```sh
@@ -189,6 +185,8 @@ cmake --build build_test --target tests
 ```
 
 To rerun the built tests without rebuilding, use `ctest --test-dir build_test/tst --output-on-failure`.
+
+</details>
 
 CI also runs Python tests for Debian packaging, APT repository publication and release links.
 
@@ -208,6 +206,9 @@ To build DEB and RPM packages together, run
 
 Pass a semicolon-separated list of CPack generators (`TGZ`, `DEB`, `RPM`). The script recreates `build_prod/`.
 
+<details>
+<summary>Build a DEB manually with CMake and CPack</summary>
+
 To build a DEB manually, run
 
 ```sh
@@ -218,6 +219,8 @@ cpack -C Release -G "DEB"
 ```
 
 Set `-DCHECK_FOR_UPDATE=OFF` to disable startup update checks by default for new configurations.
+
+</details>
 
 <details>
 <summary>Build an AppImage</summary>
